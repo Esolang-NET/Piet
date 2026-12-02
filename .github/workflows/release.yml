@@ -14,9 +14,10 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
 
 jobs:
   build-aot:
@@ -45,6 +46,20 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Add GitHub Packages NuGet source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+              --name github \
+              --username "${{ github.actor }}" \
+              --password "$GITHUB_TOKEN" \
+              --store-password-in-clear-text
+          fi
 
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux' && matrix.rid != 'any'
@@ -78,6 +93,20 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Add GitHub Packages NuGet source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+              --name github \
+              --username "${{ github.actor }}" \
+              --password "$GITHUB_TOKEN" \
+              --store-password-in-clear-text
+          fi
+
       - name: Download AOT Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -101,27 +130,31 @@ jobs:
           dotnet pack Parser/Esolang.Piet.Parser.csproj -c Release -o artifacts/nuget --no-build
           dotnet pack Processor/Esolang.Piet.Processor.csproj -c Release -o artifacts/nuget --no-build
 
-      - name: Publish to NuGet.org
+      - name: NuGet login
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Stage packages to NuGet.org
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${NUGET_API_KEY:-}" ]; then
-            echo "NUGET_API_KEY secret is not configured."
-            exit 1
-          fi
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
           shopt -s nullglob
-          push_nupkg() {
+          stage_nupkg() {
             local pkg="$1"
-            dotnet nuget push "$pkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-          }
-          push_snupkg() {
-            local pkg="$1"
-            local snupkg="${pkg%.nupkg}.snupkg"
-            if [ -f "$snupkg" ]; then
-              dotnet nuget push "$snupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-            fi
+            case "$pkg" in
+              *.snupkg)
+                return
+                ;;
+            esac
+            dotnet package stage push "$pkg" \
+              --api-key "$NUGET_API_KEY" \
+              --source https://api.nuget.org/v3/index.json \
+              --group "piet-${tag}"
           }
           # Collect nupkg files in order:
           # 1. RID-specific AOT packages (win-x64, linux-x64, osx-*, etc.)
@@ -145,20 +178,8 @@ jobs:
           for pkg in artifacts/nuget/*.nupkg; do
             ordered_nupkgs+=("$pkg")
           done
-          # Upload all nupkg files first
           for pkg in "${ordered_nupkgs[@]}"; do
-            push_nupkg "$pkg"
-          done
-          # Wait for NuGet.org to index nupkgs before pushing snupkgs
-          sleep 60
-          # Push snupkgs for managed packages only (any/portable + library packages)
-          # RID-specific AOT packages contain native binaries and have no valid snupkg
-          for pkg in artifacts/aot/*.nupkg; do
-            [[ "$pkg" == *".any."* ]] || continue
-            push_snupkg "$pkg"
-          done
-          for pkg in artifacts/nuget/*.nupkg; do
-            push_snupkg "$pkg"
+            stage_nupkg "$pkg"
           done
 
       - name: Publish to GitHub Packages

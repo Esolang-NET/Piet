@@ -13,8 +13,12 @@ on:
       - 'Interpreter/**'
       - 'Processor/**'
 
+permissions:
+  contents: read
+  packages: read
+
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
   PROJECT_PATH: 'Interpreter/Esolang.Piet.Interpreter.csproj'
 
 jobs:
@@ -42,6 +46,20 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Add GitHub Packages NuGet source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+              --name github \
+              --username "${{ github.actor }}" \
+              --password "$GITHUB_TOKEN" \
+              --store-password-in-clear-text
+          fi
 
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux' && matrix.rid != 'any'
