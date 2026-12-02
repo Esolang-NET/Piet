@@ -6,15 +6,22 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-02
+
 ### Changed
+- Upgraded the .NET SDK version to `11.0.0` in `global.json` and CI workflows.
+- Migrated NuGet.org release workflow to Trusted Publishing (OIDC) and Staged Publishing (`dotnet package stage push`).
+- Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` package references to `2.0.4`.
+- Migrated test projects from MSTest to TUnit.
 - `Esolang.Piet.Parser`: added `CancellationToken cancellationToken = default` to parse APIs with backward-compatible call patterns, and propagated cancellation through file reads and parse loops.
 - `Esolang.Piet.Generator`: now propagates `SourceProductionContext.CancellationToken` to parser calls during source generation.
-- `Esolang.Piet.Interpreter` (CLI): now propagates command cancellation tokens through parser call paths (including `parse` subcommand action).
+- `Esolang.Piet.Interpreter` (CLI): streamlined command registration and now propagates command cancellation tokens through parser call paths (including `parse` subcommand action).
 - `Esolang.Piet.Parser` / `Esolang.Piet.Generator` / related tests: replaced `SixLabors.ImageSharp` with `SkiaSharp` `4.148.0`, with package versions centrally managed via `Directory.Build.targets`.
 - `Esolang.Piet.Parser`: kept Netpbm PPM (P3, `.ppm`) support via a built-in parser because `SkiaSharp` does not decode PPM directly.
 - `Esolang.Piet.Generator`: analyzer packaging now ships `SkiaSharp` and required native assets instead of `SixLabors.ImageSharp`.
 
 ### Fixed
+- `Esolang.Piet.Generator`: fixed runtime source appending and nullable string input support.
 - `Esolang.Piet.Parser` (`ascii-piet++`): row separators now accept both `|` and `@` markers while continuing to ignore actual newline characters (`\r`, `\n`).
 - `dotnet-piet` (`Esolang.Piet.Interpreter`): updated ascii-piet++ color table/help text to include `|` / `@` as supported row-separator characters.
 
@@ -126,7 +133,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/Esolang-NET/Piet/compare/v2.0.1...v2.0.4
 [2.0.1]: https://github.com/Esolang-NET/Piet/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Esolang-NET/Piet/tree/v2.0.0
 [1.1.2]: https://github.com/Esolang-NET/Piet/tree/v1.1.2

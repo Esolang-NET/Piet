@@ -14,7 +14,7 @@ on:
       - 'Processor/**'
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
   PROJECT_PATH: 'Interpreter/Esolang.Piet.Interpreter.csproj'
 
 jobs:
