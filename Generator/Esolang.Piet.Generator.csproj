@@ -55,9 +55,14 @@
     <None Include="$(OutputPath)\Esolang.Piet.Parser.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="$(PkgSkiaSharp)\lib\netstandard2.0\*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgSkiaSharp)\lib\netstandard2.0\*.xml" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)\runtimes\**\*" Pack="true" PackagePath="analyzers/dotnet/cs\runtimes\%(RecursiveDir)" Visible="false" />
-    <None Include="$(PkgSkiaSharp_NativeAssets_Win32)\runtimes\**\*" Pack="true" PackagePath="analyzers/dotnet/cs\runtimes\%(RecursiveDir)" Visible="false" />
-    <None Include="$(PkgSkiaSharp_NativeAssets_macOS)\runtimes\**\*" Pack="true" PackagePath="analyzers/dotnet/cs\runtimes\%(RecursiveDir)" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)\runtimes\linux-x64\native\libSkiaSharp.so" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/linux-x64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)\runtimes\linux-arm64\native\libSkiaSharp.so" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/linux-arm64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)\runtimes\linux-musl-x64\native\libSkiaSharp.so" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/linux-musl-x64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)\runtimes\linux-musl-arm64\native\libSkiaSharp.so" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/linux-musl-arm64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Win32)\runtimes\win-x64\native\libSkiaSharp.dll" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/win-x64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Win32)\runtimes\win-x86\native\libSkiaSharp.dll" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/win-x86/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_Win32)\runtimes\win-arm64\native\libSkiaSharp.dll" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/win-arm64/native/" Visible="false" />
+    <None Include="$(PkgSkiaSharp_NativeAssets_macOS)\runtimes\osx\native\libSkiaSharp.dylib" Pack="true" PackagePath="analyzers/dotnet/cs/runtimes/osx/native/" Visible="false" />
     <None Include="$(PkgEsolang_Generator_Abstractions)\lib\netstandard2.0\*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgEsolang_Generator_Abstractions)\lib\netstandard2.0\*.xml" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

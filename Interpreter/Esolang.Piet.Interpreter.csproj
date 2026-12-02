@@ -7,6 +7,7 @@
     <PublishRelease>true</PublishRelease>
     <IsPublishable>true</IsPublishable>
     <PackAsTool>true</PackAsTool>
+    <IncludeSymbols>false</IncludeSymbols>
     <ToolCommandName>dotnet-piet</ToolCommandName>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Description>Command-line interpreter for Piet programs.</Description>
@@ -16,7 +17,7 @@
     <StripSymbols>false</StripSymbols>
     <VerifyReferenceAotCompatibility>false</VerifyReferenceAotCompatibility>
     <PublishAot Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'any'">true</PublishAot>
-    <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-arm64;any</ToolPackageRuntimeIdentifiers>
+    <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64;any</ToolPackageRuntimeIdentifiers>
   </PropertyGroup>
 
   <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))">
@@ -49,4 +50,10 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Piet.Interpreter.Tests" />
   </ItemGroup>
+
+  <Target Name="ExcludeNativePdbsFromToolPackage" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>
