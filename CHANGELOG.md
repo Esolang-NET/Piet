@@ -6,6 +6,15 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-03
+
+### Added
+- Added SLSA build provenance attestations (`actions/attest-build-provenance`) for `.nupkg` and `.snupkg` artifacts across both AOT (`build-aot`) and library/meta-package (`publish`) release jobs.
+
+### Changed
+- Enabled `ContinuousIntegrationBuild=true` during release builds and packing for reproducible builds.
+- Updated GitHub Actions versions in `release.yml` (`actions/checkout@v6`, `actions/setup-dotnet@v5`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`).
+
 ## [2.0.4] - 2026-12-02
 
 ### Changed
@@ -133,7 +142,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v2.0.5...HEAD
+[2.0.5]: https://github.com/Esolang-NET/Piet/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/Esolang-NET/Piet/compare/v2.0.1...v2.0.4
 [2.0.1]: https://github.com/Esolang-NET/Piet/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Esolang-NET/Piet/tree/v2.0.0
