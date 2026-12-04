@@ -6,6 +6,11 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-04
+
+### Fixed
+- `Esolang.Piet.Generator`: excluded packaged Windows native `libSkiaSharp.dll` files under `analyzers/dotnet/cs/runtimes/` from MSBuild `@(Analyzer)` items in `buildTransitive/Esolang.Piet.Generator.targets` so consuming projects no longer emit `CS8034` warnings (or fail under `TreatWarningsAsErrors=true`).
+
 ## [2.0.5] - 2026-12-03
 
 ### Added

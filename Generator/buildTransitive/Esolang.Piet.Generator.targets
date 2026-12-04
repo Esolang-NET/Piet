@@ -65,6 +65,16 @@
     </ItemGroup>
   </Target>
 
+  <Target Name="ExcludePietGeneratorNativeAnalyzers"
+          AfterTargets="ResolveLockFileAnalyzers"
+          BeforeTargets="CoreCompile;CollectAnalyzersDesignTime">
+    <ItemGroup>
+      <_PietNativeAnalyzer Include="@(Analyzer)"
+                           Condition="'%(Analyzer.Filename)%(Analyzer.Extension)' == 'libSkiaSharp.dll' and $([System.String]::Copy('%(Analyzer.FullPath)').Replace('\', '/').ToLowerInvariant().Contains('/analyzers/dotnet/cs/runtimes/'))" />
+      <Analyzer Remove="@(_PietNativeAnalyzer)" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup Condition="'$(MSBuildThisPackageRoot)' != ''">
     <Analyzer Include="$(MSBuildThisPackageRoot)analyzers/dotnet/cs/Esolang.Piet.Generator.dll" />
     <Analyzer Include="$(MSBuildThisPackageRoot)analyzers/dotnet/cs/Esolang.Piet.Parser.dll" />
