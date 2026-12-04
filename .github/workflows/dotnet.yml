@@ -2,26 +2,60 @@ name: build and test
 
 on:
   push:
+    branches: [ main ]
   pull_request:
     branches: [ main ]
-    paths:
-      - '**.cs'
-      - '**.csproj'
-      - '**.slnx'
-      - '**.props'
-      - '**.targets'
-      - 'global.json'
-      - '.github/workflows/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   packages: read
+  pull-requests: read
 
 env:
   DOTNET_VERSION: '11.0.x'
 
 jobs:
+  changes:
+    name: detect-build-changes
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: Detect relevant changes
+        id: filter
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
+          matched=false
+          while IFS= read -r file; do
+            case "$file" in
+              *.cs|*.csproj|*.slnx|*.props|*.targets|global.json|.github/workflows/*)
+                echo "Matched: $file"
+                matched=true
+                break
+                ;;
+            esac
+          done <<< "$files"
+
+          echo "run=${matched}" >> "$GITHUB_OUTPUT"
+          echo "Run build and test: ${matched}"
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: build-and-test-${{ matrix.rid }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -128,3 +162,25 @@ jobs:
         with:
           name: artifacts
           path: artifacts/
+
+  gate:
+    name: build-and-test
+    needs: [changes, build-and-test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify build and test result
+        shell: bash
+        run: |
+          set -euo pipefail
+          changes_result="${{ needs.changes.result }}"
+          build_result="${{ needs.build-and-test.result }}"
+          echo "changes=${changes_result}, build-and-test=${build_result}"
+          if [ "$changes_result" != "success" ]; then
+            echo "Change detection job did not succeed: ${changes_result}"
+            exit 1
+          fi
+          if [ "$build_result" != "success" ] && [ "$build_result" != "skipped" ]; then
+            echo "Build and test job did not succeed: ${build_result}"
+            exit 1
+          fi
