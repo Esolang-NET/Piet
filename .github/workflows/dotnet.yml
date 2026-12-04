@@ -148,6 +148,80 @@ jobs:
 
           dotnet tool uninstall dotnet-piet
 
+      - name: Generator Package E2E (pack/build/run)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .artifacts/generator-e2e
+          mkdir -p .artifacts/generator-e2e/feed .artifacts/generator-e2e/app
+
+          dotnet pack Generator/Esolang.Piet.Generator.csproj -o .artifacts/generator-e2e/feed
+
+          nupkg_path=$(find .artifacts/generator-e2e/feed -maxdepth 1 -type f -name "Esolang.Piet.Generator.*.nupkg" ! -name "*.snupkg" | head -n 1)
+          if [ -z "$nupkg_path" ]; then
+            echo "Failed to find Esolang.Piet.Generator nupkg in .artifacts/generator-e2e/feed"
+            exit 1
+          fi
+          nupkg_name=$(basename "$nupkg_path")
+          pkg_version=${nupkg_name#Esolang.Piet.Generator.}
+          pkg_version=${pkg_version%.nupkg}
+          echo "Detected generator package version: $pkg_version"
+
+          cp samples/Generator.UseConsole/samples/hello-world.png .artifacts/generator-e2e/app/hello-world.png
+
+          printf '<Project />\n' > .artifacts/generator-e2e/Directory.Build.props
+          printf '<Project />\n' > .artifacts/generator-e2e/Directory.Build.targets
+
+          cat <<'EOF' > .artifacts/generator-e2e/nuget.config
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local-feed" value="feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          EOF
+
+          cat <<EOF > .artifacts/generator-e2e/app/GeneratorE2E.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Esolang.Piet.Generator" Version="${pkg_version}" PrivateAssets="all" />
+            </ItemGroup>
+            <ItemGroup>
+              <PietImage Include="hello-world.png" />
+            </ItemGroup>
+          </Project>
+          EOF
+
+          cat <<'EOF' > .artifacts/generator-e2e/app/Program.cs
+          using Esolang.Piet;
+
+          Console.Write(PietProbe.HelloWorld());
+
+          partial class PietProbe
+          {
+              [GeneratePietMethod("hello-world.png")]
+              public static partial string HelloWorld();
+          }
+          EOF
+
+          (
+            cd .artifacts/generator-e2e/app
+            dotnet restore GeneratorE2E.csproj --configfile ../nuget.config --packages ../packages
+            dotnet build GeneratorE2E.csproj --no-restore --no-incremental
+            output=$(dotnet run --project GeneratorE2E.csproj --no-build)
+            echo "$output"
+            test "$output" = "Hello, world!"
+          )
+
       - name: Pack
         if: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
