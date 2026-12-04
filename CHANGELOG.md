@@ -159,7 +159,9 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v2.0.5...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/Esolang-NET/Piet/compare/v2.0.6...v3.0.0
+[2.0.6]: https://github.com/Esolang-NET/Piet/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/Esolang-NET/Piet/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/Esolang-NET/Piet/compare/v2.0.1...v2.0.4
 [2.0.1]: https://github.com/Esolang-NET/Piet/compare/v2.0.0...v2.0.1
