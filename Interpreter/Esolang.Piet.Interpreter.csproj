@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>dotnet-piet</AssemblyName>
     <Title>piet console.</Title>
     <PublishRelease>true</PublishRelease>
@@ -13,23 +13,15 @@
     <Description>Command-line interpreter for Piet programs.</Description>
     <PackageId>dotnet-piet</PackageId>
     <PackageTags>esolang;piet;interpreter;cli;dotnet-tool</PackageTags>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
     <IsAotCompatible>true</IsAotCompatible>
     <StripSymbols>false</StripSymbols>
     <VerifyReferenceAotCompatibility>false</VerifyReferenceAotCompatibility>
     <PublishAot Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'any'">true</PublishAot>
     <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64;any</ToolPackageRuntimeIdentifiers>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))">
-    <IsTrimmable>true</IsTrimmable>
-    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
-    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
-    <EnableAotAnalyzer>true</EnableAotAnalyzer>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
-    <IsAotCompatible>true</IsAotCompatible>
-    <StripSymbols>false</StripSymbols>
   </PropertyGroup>
 
   <ItemGroup>

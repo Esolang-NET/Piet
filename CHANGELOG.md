@@ -6,6 +6,18 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-04
+
+### Added
+
+- Added `.NET 11` (`net11.0`) target framework support across libraries, tests, and `dotnet-piet` CLI tool, and upgraded C# language version to C# 15 (`LangVersion=15`).
+
+### Changed
+
+- **Breaking**: Dropped EOL `.NET 8` (`net8.0`) and `.NET 9` (`net9.0`) target frameworks across packages and tests; updated `dotnet-piet` CLI tool to target `net11.0`.
+- Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `3.0.0`, and aligned shared test/logging dependencies (`Microsoft.Extensions.Logging 10.0.6`, `Basic.Reference.Assemblies.* 1.8.15`).
+- CI & Release workflows: installed both `.NET 10` and `.NET 11` runtimes, upgraded Generator Package E2E target to `net11.0`, and aligned RID-specific AOT package staging with `--no-symbols`.
+
 ## [2.0.6] - 2026-12-04
 
 ### Fixed

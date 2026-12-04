@@ -98,7 +98,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Add GitHub Packages NuGet source
         env:
@@ -161,6 +163,7 @@ jobs:
           shopt -s nullglob
           stage_nupkg() {
             local pkg="$1"
+            shift
             case "$pkg" in
               *.snupkg)
                 return
@@ -169,29 +172,26 @@ jobs:
             dotnet package stage push "$pkg" \
               --api-key "$NUGET_API_KEY" \
               --source https://api.nuget.org/v3/index.json \
-              --group "piet-${tag}"
+              --group "piet-${tag}" \
+              "$@"
           }
-          # Collect nupkg files in order:
-          # 1. RID-specific AOT packages (win-x64, linux-x64, osx-*, etc.)
+          # Stage packages in order:
+          # 1. RID-specific AOT packages (win-x64, linux-x64, osx-*, etc.) without symbols
           # 2. any/portable package
           # 3. no-RID meta package (the main dotnet-piet tool entry point)
           # 4. Library packages (Generator, Parser, Processor)
-          ordered_nupkgs=()
           for pkg in artifacts/aot/*.nupkg; do
             [[ "$pkg" =~ \.(win|linux|osx|freebsd|android|ios)- ]] || continue
-            ordered_nupkgs+=("$pkg")
+            stage_nupkg "$pkg" --no-symbols
           done
           for pkg in artifacts/aot/*.nupkg; do
             [[ "$pkg" == *".any."* ]] || continue
-            ordered_nupkgs+=("$pkg")
+            stage_nupkg "$pkg"
           done
           for pkg in artifacts/meta/*.nupkg; do
-            ordered_nupkgs+=("$pkg")
+            stage_nupkg "$pkg"
           done
           for pkg in artifacts/nuget/*.nupkg; do
-            ordered_nupkgs+=("$pkg")
-          done
-          for pkg in "${ordered_nupkgs[@]}"; do
             stage_nupkg "$pkg"
           done
 
