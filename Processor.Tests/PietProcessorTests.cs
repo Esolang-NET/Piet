@@ -149,7 +149,7 @@ public sealed class PietProcessorTests
                     break;
                 case OutputIntEvent intOutput:
                     if (output != null)
-                        await output.WriteLineAsync(intOutput.Output.ToString()).ConfigureAwait(false);
+                        await output.WriteLineAsync(intOutput.Output.ToString().AsMemory(), cancellationToken).ConfigureAwait(false);
                     break;
                 case EndEvent endEvent:
                     return endEvent.ExitCode;

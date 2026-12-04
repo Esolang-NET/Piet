@@ -1,7 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0;net481</TargetFrameworks>
+    <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net10.0;net11.0;net481</TargetFrameworks>
+    <TargetFrameworks Condition="'$(OS)' != 'Windows_NT'">net10.0;net11.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsPublishable>false</IsPublishable>
@@ -10,7 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'net481' or '$(TargetFramework)' == 'net8.0'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net481'">
     <PackageReference Include="System.IO.Pipelines" />
     <PackageReference Include="System.Threading.Tasks.Extensions" />
     <PackageReference Include="System.Linq.AsyncEnumerable" />
@@ -26,7 +27,7 @@
       <!-- Keep local development aligned with the packed analyzer layout: the generator is referenced once,
           while its non-analyzer dependencies are provided from the same build output folder. -->
       <Analyzer Include="..\..\Generator\bin\$(Configuration)\netstandard2.0\*.dll" 
-                Exclude="..\..\Generator\bin\$(Configuration)\netstandard2.0\Esolang.Brainfuck.Generator.dll" />
+                Exclude="..\..\Generator\bin\$(Configuration)\netstandard2.0\Esolang.Piet.Generator.dll" />
     </ItemGroup>
   </Target>
 
