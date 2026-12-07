@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=https://aka.ms/configuration-dsc-schema/0.2
+properties:
+  configurationVersion: 0.2.0
+  assertions:
+    - resource: Microsoft.Windows.Developer/OsVersion
+      directives:
+        description: Verify Windows 10/11 minimum version
+        allowPrerelease: true
+      settings:
+        MinVersion: '10.0.19041'
+  resources:
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: git
+      directives:
+        description: Install Git
+        securityContext: elevated
+      settings:
+        id: Git.Git
+        source: winget
+
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: dotnetSdk10
+      directives:
+        description: Install .NET 10 SDK (for net10.0 multi-target test execution)
+        securityContext: elevated
+      settings:
+        id: Microsoft.DotNet.SDK.10
+        source: winget
+
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: dotnetSdk11
+      directives:
+        description: Install .NET 11 SDK (required by global.json)
+        securityContext: elevated
+      settings:
+        id: Microsoft.DotNet.SDK.11
+        source: winget
+
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: vsBuildTools
+      directives:
+        description: Install Visual Studio 2026 Build Tools
+        securityContext: elevated
+      settings:
+        id: Microsoft.VisualStudio.BuildTools
+        source: winget
+
+    - resource: Microsoft.VisualStudio.DSC/VSComponents
+      id: vsBuildToolsComponents
+      dependsOn:
+        - vsBuildTools
+      directives:
+        description: Install C++ tools (Native AOT) and .NET Framework 4.8/4.8.1 targeting packs
+        allowPrerelease: true
+        securityContext: elevated
+      settings:
+        productId: Microsoft.VisualStudio.Product.BuildTools
+        channelId: VisualStudio.18.Release
+        includeRecommended: true
+        vsConfigFile: '${WinGetConfigRoot}\..\.vsconfig'
+
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: vscode
+      directives:
+        description: Install Visual Studio Code
+      settings:
+        id: Microsoft.VisualStudioCode
+        source: winget
+
+    - resource: Microsoft.VSCode.Dsc/VSCodeExtension
+      id: vscodeCsharp
+      dependsOn:
+        - vscode
+      directives:
+        description: Install C# extension for VS Code
+        allowPrerelease: true
+      settings:
+        name: ms-dotnettools.csharp
+        exist: true
