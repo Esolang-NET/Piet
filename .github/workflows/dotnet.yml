@@ -232,6 +232,8 @@ jobs:
           dotnet pack Processor/Esolang.Piet.Processor.csproj -o artifacts/
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -p:ToolPackageRuntimeIdentifiers= -o artifacts/
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -p:PublishAot=false -p:ToolPackageRuntimeIdentifiers="" -o artifacts/
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -p:ToolPackageRuntimeIdentifiers= -o artifacts/
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -p:PublishAot=false -p:ToolPackageRuntimeIdentifiers="" -o artifacts/
 
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.os == 'ubuntu-latest' }}

@@ -13,4 +13,6 @@
   <Project Path="samples/Generator.UseConsole/Esolang.Piet.Generator.UseConsole.csproj" />
   <Project Path="Interpreter/Esolang.Piet.Interpreter.csproj" />
   <Project Path="Interpreter.Tests/Esolang.Piet.Interpreter.Tests.csproj" />
+  <Project Path="Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj" />
+  <Project Path="Interpreter.Mcp.Tests/Esolang.Piet.Interpreter.Mcp.Tests.csproj" />
 </Solution>

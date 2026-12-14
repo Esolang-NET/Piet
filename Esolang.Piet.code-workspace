@@ -25,6 +25,14 @@
 			"path": "Interpreter.Tests"
 		},
 		{
+			"name": "Esolang.Piet.Interpreter.Mcp",
+			"path": "Interpreter.Mcp"
+		},
+		{
+			"name": "Esolang.Piet.Interpreter.Mcp.Tests",
+			"path": "Interpreter.Mcp.Tests"
+		},
+		{
 			"name": "Esolang.Piet.Parser",
 			"path": "Parser"
 		},
@@ -55,6 +63,8 @@
 			"Generator.Tests": true,
 			"Interpreter": true,
 			"Interpreter.Tests": true,
+			"Interpreter.Mcp": true,
+			"Interpreter.Mcp.Tests": true,
 			"Parser": true,
 			"Parser.Tests": true,
 			"Processor": true,

@@ -72,6 +72,7 @@ jobs:
       - name: Pack
         run: |
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
 
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4
@@ -135,6 +136,7 @@ jobs:
       - name: Pack Libraries
         run: |
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -c Release -o artifacts/meta --no-build -p:ToolPackageRuntimeIdentifiers="" -p:ContinuousIntegrationBuild=true
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -c Release -o artifacts/meta --no-build -p:ToolPackageRuntimeIdentifiers="" -p:ContinuousIntegrationBuild=true
           dotnet pack Generator/Esolang.Piet.Generator.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
           dotnet pack Parser/Esolang.Piet.Parser.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
           dotnet pack Processor/Esolang.Piet.Processor.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
@@ -178,7 +180,7 @@ jobs:
           # Stage packages in order:
           # 1. RID-specific AOT packages (win-x64, linux-x64, osx-*, etc.) without symbols
           # 2. any/portable package
-          # 3. no-RID meta package (the main dotnet-piet tool entry point)
+          # 3. no-RID meta packages (the main dotnet-piet / dotnet-piet-mcp tool entry points)
           # 4. Library packages (Generator, Parser, Processor)
           for pkg in artifacts/aot/*.nupkg; do
             [[ "$pkg" =~ \.(win|linux|osx|freebsd|android|ios)- ]] || continue

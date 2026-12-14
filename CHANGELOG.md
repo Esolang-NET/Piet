@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- Added `dotnet-piet-mcp` (`Esolang.Piet.Interpreter.Mcp`): a Model Context Protocol (MCP) server over stdio exposing a single `piet_run` tool for one-shot Piet execution from ascii-piet text source (or ascii-piet++ text for Piet++), with time and output limits. It ships as a separate Native AOT dotnet tool package with the `McpServer` package type and `.mcp/server.json`, keeping the MCP SDK out of the `dotnet-piet` CLI binary.
+
 ### Changed
 
 - `dotnet-piet`: enabled `StripSymbols` for Native AOT tool packages, separating native symbols into a `.dbg` file instead of embedding them in the executable, and excluding symbol files from the publish output so they are not shipped in the RID tool packages. This reduces the linux-x64 executable from about 10.7 MB to about 4.0 MB.
