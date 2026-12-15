@@ -9,6 +9,7 @@ The format is based on Keep a Changelog.
 ### Added
 
 - `Esolang.Piet.Processor`: added `PietContext`, an execution context carrying the program, language variant, an optional step limit (`MaxSteps`, default unlimited), and the executed-step count (`Steps`); `PietProcessor` now takes a context as its primary constructor, with the existing program-based constructor kept for compatibility. One step is one successful move to the next color block, including white slides; blocked move attempts do not count. Exceeding the limit throws the new `PietStepLimitException` before the exceeding step's command executes. Applies to both Piet and Piet++ execution.
+- `Esolang.Piet.Processor`: added `PietContext.EmitStepEvents` (default `false`); when enabled, an `IOEvent.StepEvent` is yielded after each executed step, following any I/O events that step produced. Requires the `Esolang.Processor.Abstractions` release that adds `IOEvent.StepEvent`.
 - `dotnet-piet-mcp`: `piet_run` gained a `maxSteps` parameter (default 10,000,000, capped at 100,000,000), a `steps` result field, and a `step_limit` status, aligning the execution bounds with `dotnet-brainfuck-mcp`. The parameter and result field are appended after the existing ones, preserving positional compatibility of `PietMcpTools.RunAsync` and `PietRunResult`.
 
 ## [3.2.2] - 2026-12-15

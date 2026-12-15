@@ -79,6 +79,12 @@ catch (PietStepLimitException)
 }
 ```
 
+Setting `PietContext.EmitStepEvents = true` additionally yields an
+`IOEvent.StepEvent` after each executed step (following any I/O events
+that step produced), carrying the number of steps executed so far.
+It is disabled by default so existing event consumers see the
+historical I/O-only stream.
+
 ## Current Status
 
 - `PietProcessor` executes parsed `PietProgram` instances.
