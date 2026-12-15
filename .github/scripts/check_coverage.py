@@ -60,6 +60,7 @@ def main():
             print(f"error: cannot read coverage report {path}: {error}",
                   file=sys.stderr)
             return 1
+        report_lines = 0
         for package in root.iter("package"):
             assembly = package.get("name")
             for cls in package.iter("class"):
@@ -92,6 +93,7 @@ def main():
                             print(f"error: unparsable condition-coverage "
                                   f"{condition!r} in {path}", file=sys.stderr)
                             return 1
+                    report_lines += 1
                     key = (assembly, cls.get("name"), filename, int(line.get("number")))
                     existing = lines.get(key)
                     if existing is None:
@@ -100,6 +102,12 @@ def main():
                         existing[0] = max(existing[0], hits)
                         existing[1] = max(existing[1], branch_covered)
                         existing[2] = max(existing[2], branch_total)
+
+        if report_lines == 0:
+            print(f"error: coverage report {path} contains no product lines; "
+                  "coverage collection is broken for that test project",
+                  file=sys.stderr)
+            return 1
 
     for filename in sorted(excluded):
         print(f"excluded generated source: {filename}")
