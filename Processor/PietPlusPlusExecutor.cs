@@ -361,6 +361,11 @@ static class PietPlusPlusExecutor
 
             if (!moved)
                 break;
+
+            // The step (including any I/O events it produced above) is
+            // complete; mark its boundary when opted in.
+            if (context.EmitStepEvents)
+                yield return Step(context.Steps);
         }
 
         yield return End(0);

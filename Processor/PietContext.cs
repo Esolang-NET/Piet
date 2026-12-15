@@ -1,4 +1,5 @@
 using Esolang.Piet.Parser;
+using Esolang.Processor;
 
 namespace Esolang.Piet.Processor;
 
@@ -72,6 +73,29 @@ public sealed class PietContext
             maxSteps = value;
         }
     }
+
+    /// <summary>
+    /// Whether to emit an <see cref="IOEvent.StepEvent"/> after each
+    /// executed step. Defaults to <see langword="false"/>, preserving
+    /// the historical event stream of I/O events only.
+    /// </summary>
+    /// <remarks>
+    /// When enabled, a step event follows any I/O events produced by
+    /// the step it marks, and its
+    /// <see cref="IOEvent.StepEvent.Steps"/> value is the number of
+    /// steps executed so far (the same value as <see cref="Steps"/>
+    /// at that point). The step that would exceed
+    /// <see cref="MaxSteps"/> is not executed and produces no step
+    /// event, so the last step event of a limit-stopped run carries
+    /// <see cref="MaxSteps"/>. If enumeration is cancelled or
+    /// disposed mid-step (for example right after an I/O event of
+    /// that step), the step event for the in-progress step may not
+    /// be delivered even though <see cref="Steps"/> already counts
+    /// it. Enabling this adds one event per step
+    /// to the stream; consumers that only handle I/O events should
+    /// leave it disabled.
+    /// </remarks>
+    public bool EmitStepEvents { get; init; }
 
     /// <summary>
     /// Number of steps executed by the most recent run. Reset to zero when
