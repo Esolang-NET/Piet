@@ -3,9 +3,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>15</LangVersion>
-    <AssemblyVersion>3.0.0.0</AssemblyVersion>
-    <FileVersion>3.2.2.0</FileVersion>
-    <Version>3.2.2</Version>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
+    <FileVersion>4.0.0.0</FileVersion>
+    <VersionPrefix>4.0.0</VersionPrefix>
+    <VersionSuffix>alpha</VersionSuffix>
     <PackageProjectUrl>https://github.com/Esolang-NET/Piet/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Esolang-NET/Piet.git</RepositoryUrl>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
