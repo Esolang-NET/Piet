@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Esolang.Piet.Interpreter.Mcp.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Interpreter.Mcp\Esolang.Piet.Interpreter.Mcp.csproj" />
+  </ItemGroup>
+
+</Project>

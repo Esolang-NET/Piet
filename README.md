@@ -48,6 +48,7 @@ dotnet add package Esolang.Piet.Generator
 dotnet add package Esolang.Piet.Parser
 dotnet add package Esolang.Piet.Processor
 dotnet tool install -g dotnet-piet
+dotnet tool install -g dotnet-piet-mcp
 ```
 
 ## Choose Package
@@ -58,6 +59,7 @@ dotnet tool install -g dotnet-piet
 | Parse source into a Piet program | Esolang.Piet.Parser |
 | Execute Piet/Piet++ in-process | Esolang.Piet.Processor |
 | Run Piet/Piet++ from CLI | dotnet-piet |
+| Run Piet/Piet++ from AI agents (MCP) | dotnet-piet-mcp |
 
 ## Piet++ Formats
 
@@ -74,6 +76,7 @@ This project is licensed under the MIT License - see the [LICENSE](./LICENSE) fi
 | Project | NuGet | Summary |
 |---|---|---|
 | [dotnet-piet](./Interpreter/README.md) | [![NuGet: dotnet-piet](https://img.shields.io/nuget/v/dotnet-piet?logo=nuget)](https://www.nuget.org/packages/dotnet-piet/) | Piet command-line interpreter. |
+| [dotnet-piet-mcp](./Interpreter.Mcp/README.md) | [![NuGet: dotnet-piet-mcp](https://img.shields.io/nuget/v/dotnet-piet-mcp?logo=nuget)](https://www.nuget.org/packages/dotnet-piet-mcp/) | Piet Model Context Protocol (MCP) server. |
 | [Esolang.Piet.Generator](./Generator/README.md) | [![NuGet: Esolang.Piet.Generator](https://img.shields.io/nuget/v/Esolang.Piet.Generator?logo=nuget)](https://www.nuget.org/packages/Esolang.Piet.Generator/) | Piet source generator. |
 | [Esolang.Piet.Parser](./Parser/README.md) | [![NuGet: Esolang.Piet.Parser](https://img.shields.io/nuget/v/Esolang.Piet.Parser?logo=nuget)](https://www.nuget.org/packages/Esolang.Piet.Parser/) | Piet source parser. |
 | [Esolang.Piet.Processor](./Processor/README.md) | [![NuGet: Esolang.Piet.Processor](https://img.shields.io/nuget/v/Esolang.Piet.Processor?logo=nuget)](https://www.nuget.org/packages/Esolang.Piet.Processor/) | Piet execution engine. |
@@ -86,6 +89,7 @@ This project is licensed under the MIT License - see the [LICENSE](./LICENSE) fi
 | Esolang.Piet.Parser | netstandard2.0, netstandard2.1, net10.0, net11.0 |
 | Esolang.Piet.Processor | net10.0, net11.0 |
 | dotnet-piet | net11.0 |
+| dotnet-piet-mcp | net11.0 |
 
 ## Changelog
 
