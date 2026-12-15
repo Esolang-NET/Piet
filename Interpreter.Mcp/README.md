@@ -2,7 +2,7 @@
 
 Model Context Protocol (MCP) server for Piet programs, served over stdio.
 
-<!-- mcp-name: io.github.esolang-net/piet-mcp -->
+<!-- mcp-name: io.github.Esolang-NET/piet-mcp -->
 
 ## Install
 

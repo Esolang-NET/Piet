@@ -6,6 +6,12 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-15
+
+### Fixed
+
+- `dotnet-piet-mcp`: corrected the MCP Registry server name casing to `io.github.Esolang-NET/piet-mcp` (and the matching `mcp-name` ownership marker in the package README). The registry's GitHub namespace permission check is case-sensitive against the organization login, so the lowercase name from 3.2.1 was rejected with 403 on publish.
+
 ## [3.2.1] - 2026-12-15
 
 ### Changed
@@ -176,7 +182,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.2.1...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...HEAD
+[3.2.2]: https://github.com/Esolang-NET/Piet/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/Esolang-NET/Piet/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/Esolang-NET/Piet/compare/v3.0.0...v3.2.0
 [3.0.0]: https://github.com/Esolang-NET/Piet/compare/v2.0.6...v3.0.0
