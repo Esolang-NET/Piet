@@ -6,6 +6,12 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.0.0-alpha.2] - 2026-12-15
+
+### Changed
+
+- Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `4.0.0-alpha.2`. Following the new `IEventProcessor` signature, step-event emission moved from `PietContext.EmitStepEvents` (removed) to the enumeration argument: `RunAsyncEnumerable(bool emitStepEvents = false, CancellationToken cancellationToken = default)`. Existing positional `CancellationToken` arguments must become named (`cancellationToken: ...`) or move after the new first argument. `PietContext.MaxSteps` / `Steps` are unchanged.
+
 ## [4.0.0-alpha] - 2026-12-15
 
 ### Added
@@ -194,7 +200,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.0.0-alpha...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.0.0-alpha.2...HEAD
+[4.0.0-alpha.2]: https://github.com/Esolang-NET/Piet/compare/v4.0.0-alpha...v4.0.0-alpha.2
 [4.0.0-alpha]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...v4.0.0-alpha
 [3.2.2]: https://github.com/Esolang-NET/Piet/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/Esolang-NET/Piet/compare/v3.2.0...v3.2.1

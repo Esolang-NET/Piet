@@ -19,13 +19,13 @@ public sealed class PietProcessorStepEventTests
     [Timeout(Constant.Timeout)]
     public async Task Run_EmitStepEvents_YieldsStepEventAfterEachStep(CancellationToken CancellationToken)
     {
-        var context = new PietContext(RingProgram()) { MaxSteps = 3, EmitStepEvents = true };
+        var context = new PietContext(RingProgram()) { MaxSteps = 3 };
         var processor = new PietProcessor(context);
 
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 
@@ -46,13 +46,13 @@ public sealed class PietProcessorStepEventTests
             3,
             1,
             [PietColor.LightRed, PietColor.Red, PietColor.LightMagenta]);
-        var context = new PietContext(program) { MaxSteps = 2, EmitStepEvents = true };
+        var context = new PietContext(program) { MaxSteps = 2 };
         var processor = new PietProcessor(context);
 
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 
@@ -78,7 +78,7 @@ public sealed class PietProcessorStepEventTests
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 
@@ -92,7 +92,7 @@ public sealed class PietProcessorStepEventTests
     [Timeout(Constant.Timeout)]
     public async Task Run_EmitStepEvents_ContextStepsMatchesAndResetsOnReuse(CancellationToken CancellationToken)
     {
-        var context = new PietContext(RingProgram()) { MaxSteps = 2, EmitStepEvents = true };
+        var context = new PietContext(RingProgram()) { MaxSteps = 2 };
         var processor = new PietProcessor(context);
 
         for (var run = 0; run < 2; run++)
@@ -100,7 +100,7 @@ public sealed class PietProcessorStepEventTests
             var seen = new List<long>();
             await Assert.ThrowsAsync<PietStepLimitException>(async () =>
             {
-                await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+                await foreach (var ioEvent in processor.RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken).ConfigureAwait(false))
                 {
                     if (ioEvent is IOEvent.StepEvent stepEvent)
                     {
@@ -126,14 +126,13 @@ public sealed class PietProcessorStepEventTests
         var context = new PietContext(program, LanguageType.PietPlusPlus)
         {
             MaxSteps = 2,
-            EmitStepEvents = true,
         };
         var processor = new PietProcessor(context);
 
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 
@@ -154,14 +153,13 @@ public sealed class PietProcessorStepEventTests
         var context = new PietContext(program, LanguageType.PietPlusPlus)
         {
             MaxSteps = 2,
-            EmitStepEvents = true,
         };
         var processor = new PietProcessor(context);
 
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 

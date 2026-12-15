@@ -7,14 +7,14 @@ namespace Esolang.Piet.Processor;
 public sealed partial class PietProcessor : IEventProcessor
 {
     /// <inheritdoc/>
-    public async IAsyncEnumerable<IOEvent> RunAsyncEnumerable([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<IOEvent> RunAsyncEnumerable(bool emitStepEvents = false, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (!context.TryBeginRun())
             throw new InvalidOperationException(
                 "This PietContext is already running; one context must not be shared by concurrent runs.");
         try
         {
-            await foreach (var ioEvent in RunCoreAsyncEnumerable(cancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in RunCoreAsyncEnumerable(emitStepEvents, cancellationToken).ConfigureAwait(false))
                 yield return ioEvent;
         }
         finally
@@ -23,12 +23,12 @@ public sealed partial class PietProcessor : IEventProcessor
         }
     }
 
-    async IAsyncEnumerable<IOEvent> RunCoreAsyncEnumerable([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    async IAsyncEnumerable<IOEvent> RunCoreAsyncEnumerable(bool emitStepEvents, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         context.Steps = 0;
         if (context.Language == LanguageType.PietPlusPlus)
         {
-            await foreach (var ev in PietPlusPlusExecutor.RunAsyncEnumerable(context, cancellationToken).ConfigureAwait(false))
+            await foreach (var ev in PietPlusPlusExecutor.RunAsyncEnumerable(context, emitStepEvents, cancellationToken).ConfigureAwait(false))
                 yield return ev;
             yield break;
         }
@@ -149,7 +149,7 @@ public sealed partial class PietProcessor : IEventProcessor
 
             // The step (including any I/O events it produced above) is
             // complete; mark its boundary when opted in.
-            if (context.EmitStepEvents)
+            if (emitStepEvents)
                 yield return Step(context.Steps);
         }
 

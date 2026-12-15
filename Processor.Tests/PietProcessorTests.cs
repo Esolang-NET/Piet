@@ -123,7 +123,7 @@ public sealed class PietProcessorTests
 
     static async Task<int> RunToEndManualAsync(PietProcessor processor, TextReader? input, TextWriter? output, CancellationToken cancellationToken)
     {
-        await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken).ConfigureAwait(false))
+        await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             switch (ioEvent)
             {

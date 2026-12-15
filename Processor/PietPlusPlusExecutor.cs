@@ -78,6 +78,7 @@ static class PietPlusPlusExecutor
 
     internal static async IAsyncEnumerable<IOEvent> RunAsyncEnumerable(
         PietContext context,
+        bool emitStepEvents,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         context.Steps = 0;
@@ -364,7 +365,7 @@ static class PietPlusPlusExecutor
 
             // The step (including any I/O events it produced above) is
             // complete; mark its boundary when opted in.
-            if (context.EmitStepEvents)
+            if (emitStepEvents)
                 yield return Step(context.Steps);
         }
 
