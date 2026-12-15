@@ -11,5 +11,5 @@ namespace Esolang.Piet.Processor;
 /// </remarks>
 public sealed partial class PietProcessor : IProcessor<PietProgram>
 {
-    PietProgram IProcessor<PietProgram>.Program => program;
+    PietProgram IProcessor<PietProgram>.Program => context.Program;
 }

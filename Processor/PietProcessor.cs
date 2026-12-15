@@ -5,11 +5,56 @@ namespace Esolang.Piet.Processor;
 /// <summary>
 /// Executes parsed Piet programs.
 /// </summary>
-/// <remarks>
-/// Initializes the processor with a parsed Piet program.
-/// </remarks>
-public sealed partial class PietProcessor(PietProgram program, LanguageType language = LanguageType.Piet)
+public sealed partial class PietProcessor
 {
+    readonly PietContext context;
+
+    /// <summary>
+    /// Initializes the processor to execute the given context, which
+    /// carries the program, language variant, step limit, and (after a
+    /// run) the executed step count.
+    /// </summary>
+    /// <param name="context">The execution context.</param>
+    public PietProcessor(PietContext context) => this.context = context;
+
+    /// <summary>
+    /// Initializes the processor with a parsed Piet program and no step
+    /// limit. Equivalent to executing a fresh
+    /// <see cref="PietContext"/>; use <see cref="Context"/> to read the
+    /// executed step count afterwards.
+    /// </summary>
+    /// <param name="program">The parsed Piet program.</param>
+    /// <param name="language">The language variant to execute.</param>
+    /// <remarks>
+    /// Note: <c>new PietProcessor(program, default)</c> is ambiguous
+    /// between this constructor and the <see cref="PietContext"/>
+    /// constructor (CS0121), because <c>default</c> converts to both
+    /// <see cref="LanguageType"/> and <see cref="PietContext"/>; pass
+    /// <see cref="LanguageType.Piet"/> explicitly. A <see langword="null"/>
+    /// literal binds to the context constructor only.
+    /// </remarks>
+    public PietProcessor(PietProgram program, LanguageType language = LanguageType.Piet)
+        : this(new PietContext(program, language))
+    {
+    }
+
+    /// <summary>
+    /// The execution context this processor runs, including the step
+    /// limit and, after a run, the executed step count
+    /// (<see cref="PietContext.Steps"/>).
+    /// </summary>
+    public PietContext Context => context;
+
+    // Counts one step (one successful move to the next block) before the
+    // step's command executes, throwing when the limit would be exceeded
+    // so the exceeding step produces no output.
+    internal static void CountStep(PietContext context)
+    {
+        if (context.MaxSteps is { } maxSteps && context.Steps >= maxSteps)
+            throw new PietStepLimitException(maxSteps);
+        context.Steps++;
+    }
+
     static readonly int[] HueTable =
     [
         -1, -1,

@@ -56,18 +56,28 @@ characters outside the Basic Multilingual Plane do not round-trip.
 | `source` | (required) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel |
 | `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++) |
 | `input` | none | 65,536 characters | Input text for character/number input |
+| `maxSteps` | 10,000,000 | 100,000,000 | Maximum executed steps (see below) |
 | `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing |
 | `maxOutputBytes` | 65,536 | 1,048,576 | Maximum output bytes returned (UTF-8 bytes) |
 
-There is no step limit: execution is bounded by time and output size only.
+Execution is bounded by step count, time, and output size. One step is one
+successful move of the interpreter to the next color block: a color
+transition executing a command, leaving a white block, or
+sliding through white codels each count as one step. Blocked move attempts
+(the direction pointer / codel chooser retries against black codels or the
+program edge) do not count; at most eight attempts precede every move or
+program termination, so the step limit still guarantees that execution
+stops. The step that would exceed `maxSteps` is not executed.
 The expanded-codel cap exists because both text parsers pad every row to the
 widest row: without it, a short source with one long row and many short rows
 would expand to a far larger rectangle than its length suggests. It is
 aligned with the source character cap.
 
-The structured result contains `status` (`completed`, `timeout`,
-`output_limit`, `invalid_request`, `parse_error`, or `runtime_error` — always
-check this field for the outcome), `outputText`, `truncated`, and `error`.
+The structured result contains `status` (`completed`, `step_limit`,
+`timeout`, `output_limit`, `invalid_request`, `parse_error`, or
+`runtime_error` — always check this field for the outcome), `outputText`,
+`steps` (executed step count; equals the effective step limit when the status is
+`step_limit`), `truncated`, and `error`.
 
 ## See also
 

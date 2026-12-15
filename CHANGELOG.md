@@ -6,6 +6,18 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.0.0-alpha] - 2026-12-15
+
+### Added
+
+- `Esolang.Piet.Processor`: added `PietContext`, an execution context carrying the program, language variant, an optional step limit (`MaxSteps`, default unlimited), and the executed-step count (`Steps`); `PietProcessor` now takes a context as its primary constructor, with the existing program-based constructor kept for compatibility. One step is one successful move to the next color block, including white slides; blocked move attempts do not count. Exceeding the limit throws the new `PietStepLimitException` before the exceeding step's command executes. Applies to both Piet and Piet++ execution.
+- `Esolang.Piet.Processor`: added `PietContext.EmitStepEvents` (default `false`); when enabled, an `IOEvent.StepEvent` is yielded after each executed step, following any I/O events that step produced.
+- `dotnet-piet-mcp`: `piet_run` gained a `maxSteps` parameter (default 10,000,000, capped at 100,000,000), a `steps` result field, and a `step_limit` status, aligning the execution bounds with `dotnet-brainfuck-mcp`. The parameter and result field are appended after the existing ones, preserving positional compatibility of `PietMcpTools.RunAsync` and `PietRunResult`.
+
+### Changed
+
+- Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `4.0.0-alpha`, which adds `IOEvent.StepEvent` used by `PietContext.EmitStepEvents`.
+
 ## [3.2.2] - 2026-12-15
 
 ### Fixed
@@ -182,7 +194,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.0.0-alpha...HEAD
+[4.0.0-alpha]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...v4.0.0-alpha
 [3.2.2]: https://github.com/Esolang-NET/Piet/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/Esolang-NET/Piet/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/Esolang-NET/Piet/compare/v3.0.0...v3.2.0

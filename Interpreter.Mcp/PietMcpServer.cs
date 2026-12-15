@@ -16,15 +16,17 @@ namespace Esolang.Piet.Interpreter.Mcp;
 /// Structured result of a single <c>piet_run</c> MCP tool call.
 /// </summary>
 /// <param name="Status">
-/// One of <c>completed</c>, <c>timeout</c>, <c>output_limit</c>,
-/// <c>invalid_request</c>, <c>parse_error</c>, or <c>runtime_error</c>.
+/// One of <c>completed</c>, <c>step_limit</c>, <c>timeout</c>,
+/// <c>output_limit</c>, <c>invalid_request</c>, <c>parse_error</c>, or
+/// <c>runtime_error</c>.
 /// </param>
 /// <param name="OutputText">Program output as text (character output as-is, number output followed by a newline).</param>
+/// <param name="Steps">Number of executed steps (one step is one move to the next color block, including white slides).</param>
 /// <param name="Truncated">Whether output was cut off by the output limit.</param>
 /// <param name="Error">Error detail, or <see langword="null"/> on success.</param>
 public sealed record PietRunResult(
     [property: JsonPropertyName("status")]
-    [property: Description("Outcome of the run: one of completed, timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field: run outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
+    [property: Description("Outcome of the run: one of completed, step_limit, timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field: run outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
     string Status,
     [property: JsonPropertyName("outputText")]
     [property: Description("Program output as text. Character output is appended as-is; number output is appended as decimal digits followed by a newline.")]
@@ -34,7 +36,10 @@ public sealed record PietRunResult(
     bool Truncated,
     [property: JsonPropertyName("error")]
     [property: Description("Error or limit detail, or null when status is completed.")]
-    string? Error);
+    string? Error,
+    [property: JsonPropertyName("steps")]
+    [property: Description("Number of executed steps. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count. Equals the effective step limit when status is step_limit.")]
+    long Steps);
 
 /// <summary>
 /// Source-generated JSON metadata for the MCP tool surface (Native AOT safe).
@@ -43,6 +48,7 @@ public sealed record PietRunResult(
 [JsonSerializable(typeof(PietRunResult))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int?))]
+[JsonSerializable(typeof(long?))]
 sealed partial class PietMcpJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -51,6 +57,10 @@ sealed partial class PietMcpJsonContext : JsonSerializerContext;
 [McpServerToolType]
 public static class PietMcpTools
 {
+    /// <summary>Default maximum number of executed steps.</summary>
+    public const long DefaultMaxSteps = 10_000_000;
+    /// <summary>Server-side cap for the maximum number of executed steps.</summary>
+    public const long MaxStepsCap = 100_000_000;
     /// <summary>Default execution timeout in milliseconds.</summary>
     public const int DefaultTimeoutMs = 5_000;
     /// <summary>Server-side cap for the execution timeout in milliseconds.</summary>
@@ -85,6 +95,7 @@ public static class PietMcpTools
     /// <param name="input">Optional input text. Character input consumes one character; number input consumes one line and parses it as an integer. Reads past the end push nothing.</param>
     /// <param name="timeoutMs">Execution timeout in milliseconds (default 5000, capped at 30000).</param>
     /// <param name="maxOutputBytes">Maximum output bytes returned, counted as UTF-8 bytes (default 65536, capped at 1048576).</param>
+    /// <param name="maxSteps">Maximum executed steps (default 10000000, capped at 100000000).</param>
     /// <param name="cancellationToken">Cancellation token supplied by the MCP host.</param>
     /// <returns>The structured run result.</returns>
     [McpServerTool(
@@ -102,7 +113,8 @@ public static class PietMcpTools
         "reads past the end (or an unparsable number line) push nothing. " +
         "Character output is appended as-is and number output as decimal digits followed by a newline. " +
         "Character I/O is BMP-only: characters outside the Basic Multilingual Plane do not round-trip. " +
-        "Execution is bounded by timeoutMs and maxOutputBytes (server-side caps apply); there is no step limit. " +
+        "Execution is bounded by maxSteps, timeoutMs, and maxOutputBytes (server-side caps apply). " +
+        "One step is one successful move to the next color block, including white slides; blocked move attempts do not count. " +
         "There is no interactive I/O or session state. Check the status field of the result for the outcome.")]
     public static async Task<PietRunResult> RunAsync(
         [Description("Piet source code as text, one character per codel, in the format selected by the format parameter. At most 1000000 characters, and the expanded width x height rectangle at most 1000000 codels.")] string source,
@@ -110,6 +122,7 @@ public static class PietMcpTools
         [Description("Optional input text (at most 65536 characters). Character input consumes one character (BMP only; non-BMP characters do not round-trip); number input consumes one line and parses it as an integer. Reads past the end push nothing.")] string? input = null,
         [Description("Execution timeout in milliseconds, including source parsing. Default 5000, capped at 30000.")] int? timeoutMs = null,
         [Description("Maximum output bytes returned, counted as UTF-8 bytes. Default 65536, capped at 1048576.")] int? maxOutputBytes = null,
+        [Description("Maximum executed steps. One step is one successful move to the next color block, including white slides. Default 10000000, capped at 100000000.")] long? maxSteps = null,
         CancellationToken cancellationToken = default)
     {
         if (source is null)
@@ -118,8 +131,8 @@ public static class PietMcpTools
             return Invalid($"source must be at most {MaxSourceLength} characters.");
         if (input is not null && input.Length > MaxInputLength)
             return Invalid($"input must be at most {MaxInputLength} characters.");
-        if (timeoutMs is <= 0 || maxOutputBytes is <= 0)
-            return Invalid("timeoutMs and maxOutputBytes must be positive when specified.");
+        if (maxSteps is <= 0 || timeoutMs is <= 0 || maxOutputBytes is <= 0)
+            return Invalid("maxSteps, timeoutMs, and maxOutputBytes must be positive when specified.");
 
         var normalizedFormat = format?.Trim().ToLowerInvariant();
         bool pietPlusPlus;
@@ -134,23 +147,25 @@ public static class PietMcpTools
             return Invalid(
                 $"source expands to more than {MaxCodels} codels (width x height after row padding).");
 
+        var effectiveMaxSteps = Math.Min(maxSteps ?? DefaultMaxSteps, MaxStepsCap);
         var effectiveTimeoutMs = Math.Min(timeoutMs ?? DefaultTimeoutMs, TimeoutMsCap);
         var effectiveMaxOutputBytes = Math.Min(maxOutputBytes ?? DefaultMaxOutputBytes, MaxOutputBytesCap);
 
         // The processor loop never yields for non-I/O instructions, so run it on a
         // worker thread to keep the MCP transport responsive to cancellation.
         return await Task.Run(
-            () => RunCore(source, pietPlusPlus, input ?? string.Empty, effectiveTimeoutMs, effectiveMaxOutputBytes, cancellationToken),
+            () => RunCore(source, pietPlusPlus, input ?? string.Empty, effectiveMaxSteps, effectiveTimeoutMs, effectiveMaxOutputBytes, cancellationToken),
             CancellationToken.None).ConfigureAwait(false);
     }
 
     static PietRunResult Invalid(string error)
-        => new("invalid_request", string.Empty, false, error);
+        => new("invalid_request", string.Empty, false, error, 0);
 
     static async Task<PietRunResult> RunCore(
         string source,
         bool pietPlusPlus,
         string input,
+        long maxSteps,
         int timeoutMs,
         int maxOutputBytes,
         CancellationToken cancellationToken)
@@ -167,7 +182,7 @@ public static class PietMcpTools
         {
             if (source.Any(static c => c > 0x7F))
                 return new PietRunResult("parse_error", string.Empty, false,
-                    "source must be ASCII text (one character per codel).");
+                    "source must be ASCII text (one character per codel).", 0);
             var bytes = Encoding.ASCII.GetBytes(source);
             program = pietPlusPlus
                 ? AsciiPietPlusPlusParser.Parse(bytes, codelSize: 1, token)
@@ -176,7 +191,7 @@ public static class PietMcpTools
         catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return new PietRunResult("timeout", string.Empty, false,
-                $"Execution timed out after {timeoutMs} ms.");
+                $"Execution timed out after {timeoutMs} ms.", 0);
         }
         catch (OperationCanceledException)
         {
@@ -184,7 +199,7 @@ public static class PietMcpTools
         }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
         {
-            return new PietRunResult("parse_error", string.Empty, false, ex.Message);
+            return new PietRunResult("parse_error", string.Empty, false, ex.Message, 0);
         }
 
         var output = new StringBuilder();
@@ -194,11 +209,10 @@ public static class PietMcpTools
         string? error = null;
 
         var inputIndex = 0;
+        var context = new PietContext(program, pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet) { MaxSteps = maxSteps };
         try
         {
-            var processor = new PietProcessor(
-                program,
-                pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet);
+            var processor = new PietProcessor(context);
             await foreach (var ioEvent in processor.RunAsyncEnumerable(token).ConfigureAwait(false))
             {
                 switch (ioEvent)
@@ -215,7 +229,7 @@ public static class PietMcpTools
                         if (!TryAppend(output, outputChar.Output.ToString(), maxOutputBytes, ref outputBytes))
                         {
                             truncated = true;
-                            return Result("output_limit", output, truncated,
+                            return Result("output_limit", output, context.Steps, truncated,
                                 $"Output limit of {maxOutputBytes} bytes reached.");
                         }
                         break;
@@ -224,7 +238,7 @@ public static class PietMcpTools
                         if (!TryAppend(output, text, maxOutputBytes, ref outputBytes))
                         {
                             truncated = true;
-                            return Result("output_limit", output, truncated,
+                            return Result("output_limit", output, context.Steps, truncated,
                                 $"Output limit of {maxOutputBytes} bytes reached.");
                         }
                         break;
@@ -258,16 +272,21 @@ public static class PietMcpTools
         {
             throw;
         }
+        catch (PietStepLimitException)
+        {
+            status = "step_limit";
+            error = $"Step limit of {maxSteps} reached.";
+        }
         catch (Exception ex)
         {
             status = "runtime_error";
             error = ex.Message;
         }
 
-        return Result(status, output, truncated, error);
+        return Result(status, output, context.Steps, truncated, error);
 
-        static PietRunResult Result(string status, StringBuilder output, bool truncated, string? error)
-            => new(status, output.ToString(), truncated, error);
+        static PietRunResult Result(string status, StringBuilder output, long steps, bool truncated, string? error)
+            => new(status, output.ToString(), truncated, error, steps);
     }
 
     // Validates the expanded rectangle size (widest row x row count) before
@@ -406,12 +425,12 @@ public static class PietMcpServer
             ServerInstructions =
                 "Use piet_run to execute Piet programs from ascii-piet text source " +
                 "(or ascii-piet++ text for Piet++) and verify their output. " +
-                "Execution is one-shot and bounded by time and output limits.",
+                "Execution is one-shot and bounded by step, time, and output limits.",
             ToolCollection =
             [
                 // Explicit registration only; no assembly scanning (Native AOT).
                 McpServerTool.Create(
-                    (Func<string, string?, string?, int?, int?, CancellationToken, Task<PietRunResult>>)PietMcpTools.RunAsync,
+                    (Func<string, string?, string?, int?, int?, long?, CancellationToken, Task<PietRunResult>>)PietMcpTools.RunAsync,
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
             ],
         };

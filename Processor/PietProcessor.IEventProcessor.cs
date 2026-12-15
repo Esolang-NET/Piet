@@ -9,9 +9,26 @@ public sealed partial class PietProcessor : IEventProcessor
     /// <inheritdoc/>
     public async IAsyncEnumerable<IOEvent> RunAsyncEnumerable([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (language == LanguageType.PietPlusPlus)
+        if (!context.TryBeginRun())
+            throw new InvalidOperationException(
+                "This PietContext is already running; one context must not be shared by concurrent runs.");
+        try
         {
-            await foreach (var ev in PietPlusPlusExecutor.RunAsyncEnumerable(program, cancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in RunCoreAsyncEnumerable(cancellationToken).ConfigureAwait(false))
+                yield return ioEvent;
+        }
+        finally
+        {
+            context.EndRun();
+        }
+    }
+
+    async IAsyncEnumerable<IOEvent> RunCoreAsyncEnumerable([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        context.Steps = 0;
+        if (context.Language == LanguageType.PietPlusPlus)
+        {
+            await foreach (var ev in PietPlusPlusExecutor.RunAsyncEnumerable(context, cancellationToken).ConfigureAwait(false))
                 yield return ev;
             yield break;
         }
@@ -19,6 +36,7 @@ public sealed partial class PietProcessor : IEventProcessor
         const byte black = (byte)PietColor.Black;
         const byte white = (byte)PietColor.White;
 
+        var program = context.Program;
         var width = program.Width;
         var height = program.Height;
 
@@ -54,6 +72,7 @@ public sealed partial class PietProcessor : IEventProcessor
                     var wy = ny;
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
+                        CountStep(context);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -65,6 +84,8 @@ public sealed partial class PietProcessor : IEventProcessor
 
                     break;
                 }
+
+                CountStep(context);
 
                 if (blockColor >= 2 && nextColor >= 2)
                 {
@@ -125,6 +146,11 @@ public sealed partial class PietProcessor : IEventProcessor
 
             if (!moved)
                 break;
+
+            // The step (including any I/O events it produced above) is
+            // complete; mark its boundary when opted in.
+            if (context.EmitStepEvents)
+                yield return Step(context.Steps);
         }
 
         yield return End(0);
