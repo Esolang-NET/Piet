@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.esolang-net/piet-mcp",
+  "name": "io.github.Esolang-NET/piet-mcp",
   "title": "Piet (Esolang-NET)",
   "description": "Run Piet programs from AI agents via a bounded piet_run MCP tool.",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "repository": {
     "url": "https://github.com/Esolang-NET/Piet",
     "source": "github"
@@ -13,7 +13,7 @@
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "dotnet-piet-mcp",
-      "version": "3.2.1",
+      "version": "3.2.2",
       "runtimeHint": "dnx",
       "transport": {
         "type": "stdio"
