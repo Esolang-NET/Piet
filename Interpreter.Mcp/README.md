@@ -2,6 +2,8 @@
 
 Model Context Protocol (MCP) server for Piet programs, served over stdio.
 
+<!-- mcp-name: io.github.esolang-net/piet-mcp -->
+
 ## Install
 
 ```bash
