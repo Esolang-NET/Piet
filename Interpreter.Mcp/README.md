@@ -46,17 +46,22 @@ Input semantics follow the `dotnet-piet` console interpreter: character input
 consumes one character from `input`, number input consumes one line and parses
 it as an integer, and reads past the end (or an unparsable number line) push
 nothing onto the stack. Character output is appended as-is; number output is
-appended as decimal digits followed by a newline.
+appended as decimal digits followed by a newline. Character I/O is BMP-only:
+characters outside the Basic Multilingual Plane do not round-trip.
 
 | Parameter | Default | Server-side cap | Meaning |
 | --- | --- | --- | --- |
-| `source` | (required) | 1,000,000 characters | Piet source text, one character per codel |
+| `source` | (required) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel |
 | `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++) |
 | `input` | none | 65,536 characters | Input text for character/number input |
-| `timeoutMs` | 5,000 | 30,000 | Execution timeout in milliseconds |
+| `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing |
 | `maxOutputBytes` | 65,536 | 1,048,576 | Maximum output bytes returned (UTF-8 bytes) |
 
 There is no step limit: execution is bounded by time and output size only.
+The expanded-codel cap exists because both text parsers pad every row to the
+widest row: without it, a short source with one long row and many short rows
+would expand to a far larger rectangle than its length suggests. It is
+aligned with the source character cap.
 
 The structured result contains `status` (`completed`, `timeout`,
 `output_limit`, `invalid_request`, `parse_error`, or `runtime_error` — always

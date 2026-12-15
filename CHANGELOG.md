@@ -8,7 +8,7 @@ The format is based on Keep a Changelog.
 
 ### Added
 
-- Added `dotnet-piet-mcp` (`Esolang.Piet.Interpreter.Mcp`): a Model Context Protocol (MCP) server over stdio exposing a single `piet_run` tool for one-shot Piet execution from ascii-piet text source (or ascii-piet++ text for Piet++), with time and output limits. It ships as a separate Native AOT dotnet tool package with the `McpServer` package type and `.mcp/server.json`, keeping the MCP SDK out of the `dotnet-piet` CLI binary.
+- Added `dotnet-piet-mcp` (`Esolang.Piet.Interpreter.Mcp`): a Model Context Protocol (MCP) server over stdio exposing a single `piet_run` tool for one-shot Piet execution from ascii-piet text source (or ascii-piet++ text for Piet++), with time (including parsing) and output limits and a cap on the expanded codel count. It ships as a separate Native AOT dotnet tool package with the `McpServer` package type and `.mcp/server.json`, keeping the MCP SDK out of the `dotnet-piet` CLI binary.
 
 ### Changed
 

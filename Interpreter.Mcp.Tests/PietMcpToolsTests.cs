@@ -188,6 +188,51 @@ public class PietMcpToolsTests
     }
 
     [Test]
+    public async Task RunAsync_RectangleExpansionOverCap_IsInvalidRequest()
+    {
+        // One long row plus many short rows: the parser pads every row to
+        // the widest, so this ~3k-character source would expand to over
+        // 2,000,000 codels. It must be rejected before parsing.
+        var source = new string('a', 2000) + "A" + new string('A', 1000);
+        var result = await PietMcpTools.RunAsync(source);
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+        await Assert.That(result.Error).Contains("codels");
+    }
+
+    [Test]
+    public async Task RunAsync_AsciiPietPlusPlus_RectangleExpansionOverCap_IsInvalidRequest()
+    {
+        var source = new string('0', 2000) + "|" + string.Concat(Enumerable.Repeat("0|", 1000));
+        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+        await Assert.That(result.Error).Contains("codels");
+    }
+
+    [Test]
+    public async Task RunAsync_RectangleExactlyAtCap_IsAccepted()
+    {
+        // 1000 rows of 1000 codels = exactly the 1,000,000 codel cap
+        // (and exactly the source length cap). A single color block
+        // traps the interpreter, so the run completes.
+        var source = string.Concat(Enumerable.Repeat(new string('l', 999) + "L", 1000));
+        var result = await PietMcpTools.RunAsync(source);
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+    }
+
+    [Test]
+    public async Task RunAsync_AsciiPietPlusPlus_RectangleUnderCap_IsAccepted()
+    {
+        // 1000 rows of 999 codels = 999,000 codels, under the cap.
+        var source = string.Concat(Enumerable.Repeat(new string('0', 999) + "|", 1000));
+        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+    }
+
+    [Test]
     public async Task Protocol_ListToolsAndCall_RoundTrips()
     {
         using var clientToServer = new AnonymousPipeServerStream(PipeDirection.In);

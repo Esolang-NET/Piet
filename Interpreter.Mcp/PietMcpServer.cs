@@ -24,7 +24,7 @@ namespace Esolang.Piet.Interpreter.Mcp;
 /// <param name="Error">Error detail, or <see langword="null"/> on success.</param>
 public sealed record PietRunResult(
     [property: JsonPropertyName("status")]
-    [property: Description("Outcome of the run: one of completed, timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field; a non-completed status is reported here rather than as a protocol error.")]
+    [property: Description("Outcome of the run: one of completed, timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field: run outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
     string Status,
     [property: JsonPropertyName("outputText")]
     [property: Description("Program output as text. Character output is appended as-is; number output is appended as decimal digits followed by a newline.")]
@@ -61,6 +61,14 @@ public static class PietMcpTools
     public const int MaxOutputBytesCap = 1_048_576;
     /// <summary>Maximum accepted source length in characters.</summary>
     public const int MaxSourceLength = 1_000_000;
+    /// <summary>
+    /// Maximum accepted expanded program size in codels (width x height after
+    /// the parser pads every row to the widest row). Aligned with
+    /// <see cref="MaxSourceLength"/>: without it, a short source with one long
+    /// row and many short rows would expand to a far larger rectangle than
+    /// the source length suggests.
+    /// </summary>
+    public const int MaxCodels = 1_000_000;
     /// <summary>Maximum accepted input length in characters.</summary>
     public const int MaxInputLength = 65_536;
 
@@ -93,17 +101,20 @@ public static class PietMcpTools
         "Input is supplied up front: character input consumes one character from input, number input consumes one line and parses it as an integer; " +
         "reads past the end (or an unparsable number line) push nothing. " +
         "Character output is appended as-is and number output as decimal digits followed by a newline. " +
+        "Character I/O is BMP-only: characters outside the Basic Multilingual Plane do not round-trip. " +
         "Execution is bounded by timeoutMs and maxOutputBytes (server-side caps apply); there is no step limit. " +
         "There is no interactive I/O or session state. Check the status field of the result for the outcome.")]
     public static async Task<PietRunResult> RunAsync(
-        [Description("Piet source code as text, one character per codel, in the format selected by the format parameter.")] string source,
+        [Description("Piet source code as text, one character per codel, in the format selected by the format parameter. At most 1000000 characters, and the expanded width x height rectangle at most 1000000 codels.")] string source,
         [Description("Source format: \"ascii-piet\" (default, standard Piet) or \"ascii-piet++\" (Piet++ language).")] string? format = null,
-        [Description("Optional input text (at most 65536 characters). Character input consumes one character; number input consumes one line and parses it as an integer. Reads past the end push nothing.")] string? input = null,
-        [Description("Execution timeout in milliseconds. Default 5000, capped at 30000.")] int? timeoutMs = null,
+        [Description("Optional input text (at most 65536 characters). Character input consumes one character (BMP only; non-BMP characters do not round-trip); number input consumes one line and parses it as an integer. Reads past the end push nothing.")] string? input = null,
+        [Description("Execution timeout in milliseconds, including source parsing. Default 5000, capped at 30000.")] int? timeoutMs = null,
         [Description("Maximum output bytes returned, counted as UTF-8 bytes. Default 65536, capped at 1048576.")] int? maxOutputBytes = null,
         CancellationToken cancellationToken = default)
     {
-        if (source is null || source.Length > MaxSourceLength)
+        if (source is null)
+            return Invalid("source is required.");
+        if (source.Length > MaxSourceLength)
             return Invalid($"source must be at most {MaxSourceLength} characters.");
         if (input is not null && input.Length > MaxInputLength)
             return Invalid($"input must be at most {MaxInputLength} characters.");
@@ -118,6 +129,10 @@ public static class PietMcpTools
             pietPlusPlus = true;
         else
             return Invalid($"format must be \"{AsciiPietFormat}\" or \"{AsciiPietPlusPlusFormat}\".");
+
+        if (!HasAcceptableDimensions(source, pietPlusPlus))
+            return Invalid(
+                $"source expands to more than {MaxCodels} codels (width x height after row padding).");
 
         var effectiveTimeoutMs = Math.Min(timeoutMs ?? DefaultTimeoutMs, TimeoutMsCap);
         var effectiveMaxOutputBytes = Math.Min(maxOutputBytes ?? DefaultMaxOutputBytes, MaxOutputBytesCap);
@@ -140,6 +155,13 @@ public static class PietMcpTools
         int maxOutputBytes,
         CancellationToken cancellationToken)
     {
+        // Start the timeout budget before parsing so parse time counts
+        // against timeoutMs. The parsers check the token per character;
+        // the dimension cap bounds the uninterruptible padding step.
+        using var timeoutSource = new CancellationTokenSource(timeoutMs);
+        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+        var token = linkedSource.Token;
+
         PietProgram program;
         try
         {
@@ -148,8 +170,13 @@ public static class PietMcpTools
                     "source must be ASCII text (one character per codel).");
             var bytes = Encoding.ASCII.GetBytes(source);
             program = pietPlusPlus
-                ? AsciiPietPlusPlusParser.Parse(bytes, codelSize: 1, cancellationToken)
-                : AsciiPietParser.Parse(bytes, codelSize: 1, cancellationToken);
+                ? AsciiPietPlusPlusParser.Parse(bytes, codelSize: 1, token)
+                : AsciiPietParser.Parse(bytes, codelSize: 1, token);
+        }
+        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return new PietRunResult("timeout", string.Empty, false,
+                $"Execution timed out after {timeoutMs} ms.");
         }
         catch (OperationCanceledException)
         {
@@ -165,10 +192,6 @@ public static class PietMcpTools
         var truncated = false;
         string status;
         string? error = null;
-
-        using var timeoutSource = new CancellationTokenSource(timeoutMs);
-        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
-        var token = linkedSource.Token;
 
         var inputIndex = 0;
         try
@@ -246,6 +269,73 @@ public static class PietMcpTools
         static PietRunResult Result(string status, StringBuilder output, bool truncated, string? error)
             => new(status, output.ToString(), truncated, error);
     }
+
+    // Validates the expanded rectangle size (widest row x row count) before
+    // parsing. Both parsers pad every row to the widest row, so a source
+    // well under the character cap could otherwise expand to billions of
+    // codels. Row splitting mirrors the parsers exactly: actual newlines are
+    // ignored and rows end at embedded end-of-line marker characters
+    // (uppercase color letters / '@' / '_' for ascii-piet, where the marker
+    // is itself a codel; '|' / '@' for ascii-piet++, where it is not and
+    // consecutive markers produce no empty rows). Unknown characters defer
+    // to the parser's parse_error: it throws before padding, so deferring
+    // cannot reintroduce the expansion.
+    static bool HasAcceptableDimensions(string source, bool pietPlusPlus)
+    {
+        long width = 0;
+        long height = 0;
+        long current = 0;
+        foreach (var ch in source)
+        {
+            if (ch is '\r' or '\n')
+                continue;
+            if (pietPlusPlus)
+            {
+                if (ch is '|' or '@')
+                {
+                    if (current > 0)
+                    {
+                        height++;
+                        width = Math.Max(width, current);
+                        current = 0;
+                    }
+                    continue;
+                }
+                if (!IsAsciiPietPlusPlusCodel(ch))
+                    return true;
+                current++;
+            }
+            else
+            {
+                if (!IsAsciiPietCodel(ch, out var isEndOfLine))
+                    return true;
+                if (current == 0)
+                    height++;
+                current++;
+                width = Math.Max(width, current);
+                if (isEndOfLine)
+                    current = 0;
+            }
+        }
+        if (pietPlusPlus && current > 0)
+        {
+            height++;
+            width = Math.Max(width, current);
+        }
+        return width * height <= MaxCodels;
+    }
+
+    static bool IsAsciiPietCodel(char ch, out bool isEndOfLine)
+    {
+        // Mirrors AsciiPietParser's character table.
+        isEndOfLine = ch is '@' or '_' or >= 'A' and <= 'F' or >= 'I' and <= 'N' or >= 'Q' and <= 'V';
+        return isEndOfLine
+            || ch is ' ' or '?' or >= 'a' and <= 'f' or >= 'i' and <= 'n' or >= 'q' and <= 'v';
+    }
+
+    static bool IsAsciiPietPlusPlusCodel(char ch)
+        // Mirrors AsciiPietPlusPlusParser's character table.
+        => ch is ' ' or '~' or >= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z';
 
     // Consumes one line from the input and parses it as an integer, matching the
     // console interpreter's ReadLine + int.TryParse behavior. Returns false at
