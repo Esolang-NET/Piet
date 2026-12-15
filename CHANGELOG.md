@@ -6,12 +6,15 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-15
+
 ### Added
 
 - Added `dotnet-piet-mcp` (`Esolang.Piet.Interpreter.Mcp`): a Model Context Protocol (MCP) server over stdio exposing a single `piet_run` tool for one-shot Piet execution from ascii-piet text source (or ascii-piet++ text for Piet++), with time (including parsing) and output limits and a cap on the expanded codel count. It ships as a separate Native AOT dotnet tool package with the `McpServer` package type and `.mcp/server.json`, keeping the MCP SDK out of the `dotnet-piet` CLI binary.
 
 ### Changed
 
+- Version aligned to `3.2.0` across the Esolang-NET language repositories (Brainfuck, Piet, and Funge); `3.1.0` was skipped for this repository. The shared Abstractions dependencies remain at `3.0.0`.
 - `dotnet-piet`: enabled `StripSymbols` for Native AOT tool packages, separating native symbols into a `.dbg` file instead of embedding them in the executable, and excluding symbol files from the publish output so they are not shipped in the RID tool packages. This reduces the linux-x64 executable from about 10.7 MB to about 4.0 MB.
 
 ## [3.0.0] - 2026-12-04
@@ -167,7 +170,8 @@ The format is based on Keep a Changelog.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Esolang-NET/Piet/compare/v3.0.0...v3.2.0
 [3.0.0]: https://github.com/Esolang-NET/Piet/compare/v2.0.6...v3.0.0
 [2.0.6]: https://github.com/Esolang-NET/Piet/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/Esolang-NET/Piet/compare/v2.0.4...v2.0.5
