@@ -977,7 +977,7 @@ partial class MethodGenerator
                 private static int ComputeCmd(byte c1, byte c2)
                 {
                     int dr = (((c2 >> 4) & 3) - ((c1 >> 4) & 3) + 4) % 4;
-                    int dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 2) % 2;
+                    int dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 4) % 2;
                     int db = ((c2 & 3) - (c1 & 3) + 4) % 4;
                     return dg * 16 + dr * 4 + db;
                 }

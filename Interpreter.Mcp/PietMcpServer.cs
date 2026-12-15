@@ -4,6 +4,7 @@ using Esolang.Processor;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -193,10 +194,7 @@ public static class PietMcpTools
             return new PietRunResult("timeout", string.Empty, false,
                 $"Execution timed out after {timeoutMs} ms.", 0);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
+        // Caller cancellation matches neither filter and propagates.
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
         {
             return new PietRunResult("parse_error", string.Empty, false, ex.Message, 0);
@@ -263,21 +261,15 @@ public static class PietMcpTools
                 status = "completed";
             }
         }
-        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            status = "timeout";
-            error = $"Execution timed out after {timeoutMs} ms.";
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (PietStepLimitException)
         {
             status = "step_limit";
             error = $"Step limit of {maxSteps} reached.";
         }
-        catch (Exception ex)
+        // The processor exits gracefully on cancellation, which is
+        // distinguished after the loop above; the filter keeps the
+        // caller-cancellation throw from becoming a runtime_error.
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             status = "runtime_error";
             error = ex.Message;
@@ -400,6 +392,11 @@ public static class PietMcpServer
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Process exit code.</returns>
+    // Stdio entry point: binds the server to this process's stdin/stdout,
+    // so it cannot run in-process without hijacking the test runner's
+    // stdio. The server loop itself is covered through the internal
+    // RunAsync(ITransport, ...) overload over pipe transports.
+    [ExcludeFromCodeCoverage]
     public static async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var options = CreateOptions();
@@ -439,15 +436,25 @@ public static class PietMcpServer
     internal static async Task<int> RunAsync(ITransport transport, McpServerOptions options, CancellationToken cancellationToken = default)
     {
         await using var server = McpServer.Create(transport, options, loggerFactory: null, serviceProvider: null);
+        await RunQuietlyAsync(server, cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
+
+    // Defensive: McpServer.RunAsync currently completes gracefully on
+    // cancellation, so the catch is unreachable through the SDK today.
+    // It stays so a future SDK that propagates cancellation still exits
+    // quietly on Ctrl+C / host shutdown instead of dumping a stack trace.
+    [ExcludeFromCodeCoverage]
+    static async Task RunQuietlyAsync(McpServer server, CancellationToken cancellationToken)
+    {
         try
         {
             await server.RunAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Ctrl+C / host shutdown: exit quietly instead of dumping a stack trace.
+            // Ctrl+C / host shutdown: exit quietly.
         }
-        return 0;
     }
 
     static string ServerVersion

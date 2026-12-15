@@ -100,11 +100,9 @@ public static class PietParser
             program = CreateProgramFromBitmap(image, codelSize, Normalize, cancellationToken);
             return true;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
+        // Cancellation propagates; any other decode failure is a
+        // plain "not a Piet image" result.
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
         }
@@ -127,6 +125,13 @@ public static class PietParser
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return ReadAllBytes(stream, path, cancellationToken);
+    }
+
+    // Stream overload so the short-read and too-large guards can be
+    // tested without a multi-gigabyte file or a racing truncation.
+    internal static byte[] ReadAllBytes(Stream stream, string path, CancellationToken cancellationToken = default)
+    {
         if (stream.Length > int.MaxValue)
             throw new IOException($"File is too large: {path}");
         var bytes = new byte[(int)stream.Length];
@@ -212,8 +217,6 @@ public static class PietParser
             cancellationToken.ThrowIfCancellationRequested();
             var chunkLength = ReadInt32BE(pngBytes, pos);
             pos += 4;
-            if (pos + 4 > pngBytes.Length)
-                break;
 
             var t0 = pngBytes[pos];
             var t1 = pngBytes[pos + 1];
@@ -421,11 +424,7 @@ public static class PietParser
             program = CreateProgramFromBitmap(image, codelSize, NormalizePietPlusPlus, cancellationToken);
             return true;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch { return false; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
     }
 
     /// <summary>
@@ -485,11 +484,7 @@ public static class PietParser
             program = CreateProgramFromRgbPixels(rgbPixels, width, height, codelSize, normalizeColor, cancellationToken);
             return true;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
         }
@@ -512,11 +507,7 @@ public static class PietParser
             program = CreateProgramFromRgbPixels(rgbPixels, width, height, codelSize, normalizeColor, cancellationToken);
             return true;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
         }

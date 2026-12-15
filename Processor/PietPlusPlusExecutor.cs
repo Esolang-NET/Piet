@@ -26,12 +26,12 @@ static class PietPlusPlusExecutor
     const byte White = 63;
 
     // cmd = DG*16 + DR*4 + DB
-    // DR = (R2-R1+4)%4, DG = (G2-G1+2)%2, DB = (B2-B1+4)%4
+    // DR = (R2-R1+4)%4, DG = (G2-G1+4)%2, DB = (B2-B1+4)%4
     // where R=(c>>4)&3, G=(c>>2)&3, B=c&3
     static int ComputeCmd(byte c1, byte c2)
     {
         var dr = (((c2 >> 4) & 3) - ((c1 >> 4) & 3) + 4) % 4;
-        var dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 2) % 2;
+        var dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 4) % 2;
         var db = ((c2 & 3) - (c1 & 3) + 4) % 4;
         return dg * 16 + dr * 4 + db;
     }

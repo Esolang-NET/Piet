@@ -1,6 +1,7 @@
 using Basic.Reference.Assemblies;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using System.Collections.Immutable;
 using System.Reflection;
@@ -3504,5 +3505,449 @@ public partial class Sample
         await Assert.That(generatorDiagnostics)
             .Contains(static x => x.Id == "PT0011")
             .Because("PT0011 should be reported for IEnumerable<byte> return + TextWriter parameter.");
+    }
+
+    // -----------------------------------------------------------------------
+    // Coverage: Piet++ runtime templates, diagnostics, path resolution,
+    // data URLs, and header parsing edge cases.
+    // -----------------------------------------------------------------------
+
+    (ImmutableArray<Diagnostic> Diagnostics, string Generated, Compilation Output) RunCoverage(
+        string source, CancellationToken CancellationToken, params AdditionalText[] additionalTexts)
+    {
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source, out var outputCompilation, out _, additionalTexts,
+            CancellationToken: CancellationToken);
+        var runResult = driver.GetRunResult();
+        var diagnostics = runResult.Results
+            .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var generated = string.Concat(
+            runResult.GeneratedTrees.Select(static t => t.ToString()));
+        return (diagnostics, generated, outputCompilation);
+    }
+
+    static string SampleSource(string methodDeclaration, string imagePath = "program.png") => $$"""
+        namespace Demo;
+
+        public partial class Sample
+        {
+            [Esolang.Piet.GeneratePietMethod("{{imagePath}}")]
+            {{methodDeclaration}}
+        }
+        """;
+
+    TestAdditionalText ProgramPngText() => new(
+        "obj/program.png.piet.txt",
+        MakeTransformedText("program.png", MinimalLightRedPng));
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_PietPlusPlus_AllReturnKinds_GeneratesRuntimes(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("dot.appp")]
+                public partial void RunSync();
+
+                [Esolang.Piet.GeneratePietMethod("dot.appp")]
+                public partial System.Threading.Tasks.Task<string> RunAsync();
+
+                [Esolang.Piet.GeneratePietMethod("dot.appp")]
+                public partial System.Collections.Generic.IEnumerable<byte> RunEnumerable();
+
+                [Esolang.Piet.GeneratePietMethod("dot.appp")]
+                public partial System.Collections.Generic.IAsyncEnumerable<byte> RunAsyncEnumerable(System.Threading.CancellationToken ct = default);
+            }
+            """;
+        var transformed = MakeTransformedText(
+            "dot.appp", Encoding.ASCII.GetBytes("~|"), "PietPlusPlus");
+
+        var (diagnostics, generated, output) = RunCoverage(
+            source, CancellationToken,
+            new TestAdditionalText("obj/dot.appp.piet.txt", transformed));
+
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(generated).Contains("PietPlusPlusRuntime");
+        await Assert.That(generated).Contains("ExecuteEnumerable");
+        await Assert.That(generated).Contains("ExecuteAsyncEnumerable");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_AsyncNoInput_InputProgram_ReportsRequiredInput(CancellationToken CancellationToken)
+    {
+        var source = SampleSource(
+            "public partial System.Threading.Tasks.Task<string> Run();", "input.png");
+        var transformed = MakeTransformedText("input.png", TwoPixelInputPng);
+
+        var (diagnostics, generated, _) = RunCoverage(
+            source, CancellationToken,
+            new TestAdditionalText("obj/input.png.piet.txt", transformed));
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0008");
+        await Assert.That(generated).Contains("PT0008");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_ContainingTypeKinds_GenerateMatchingKeyword(CancellationToken CancellationToken)
+    {
+        (string TypeDeclaration, string Expected)[] cases =
+        [
+            ("public partial struct Sample", "partial struct Sample"),
+            ("public partial record struct Sample", "partial record struct Sample"),
+            ("public partial interface Sample", "partial interface Sample"),
+        ];
+        foreach (var (typeDeclaration, expected) in cases)
+        {
+            var source = $$"""
+                namespace Demo;
+
+                {{typeDeclaration}}
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public partial string Run();
+                }
+                """;
+            var (diagnostics, generated, _) = RunCoverage(
+                source, CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                .IsEmpty()
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains(expected);
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_DuplicateInputKinds_ReportDuplicateParameter(CancellationToken CancellationToken)
+    {
+        string[] declarations =
+        [
+            "public partial string Run(System.IO.TextReader first, System.IO.TextReader second);",
+            "public partial string Run(System.IO.Pipelines.PipeReader first, System.IO.Pipelines.PipeReader second);",
+        ];
+        foreach (var declaration in declarations)
+        {
+            var (diagnostics, _, _) = RunCoverage(
+                SampleSource(declaration), CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics).Contains(static x => x.Id == "PT0004")
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_MixedDuplicateOutputKinds_ReportInvalidParameter(CancellationToken CancellationToken)
+    {
+        var (diagnostics, _, _) = RunCoverage(
+            SampleSource(
+                "public partial void Run(System.IO.TextWriter first, System.IO.Pipelines.PipeWriter second);"),
+            CancellationToken, ProgramPngText());
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0003")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_ZeroSizeProgramAfterCodelScaling_ReportsInvalidImageFormat(CancellationToken CancellationToken)
+    {
+        // A 1x1 image with codelSize 2 scales down to a 0x0 program.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png", codelSize: 2)]
+                public partial string Run();
+            }
+            """;
+
+        var (diagnostics, _, _) = RunCoverage(
+            source, CancellationToken, ProgramPngText());
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_UnreadableTransformedText_ReportsInvalidImageFormat(CancellationToken CancellationToken)
+    {
+        // Matched by exact path but carries no PIET_IMAGE_PATH header, so
+        // there is no transformed original path to extract bytes from.
+        var (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText("program.png", "hello"));
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+
+        // Valid headers but a payload that is not Base64.
+        var invalidBase64 = "// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=Piet\n!!!not-base64!!!";
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText("obj/program.png.piet.txt", invalidBase64));
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+    }
+
+    sealed class TestAnalyzerConfigOptions(
+        IReadOnlyDictionary<string, string> values) : AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, out string value)
+            => values.TryGetValue(key, out value!);
+    }
+
+    sealed class TestAnalyzerConfigOptionsProvider(
+        string projectDirectory) : AnalyzerConfigOptionsProvider
+    {
+        static readonly AnalyzerConfigOptions Empty =
+            new TestAnalyzerConfigOptions(new Dictionary<string, string>());
+
+        public override AnalyzerConfigOptions GlobalOptions { get; } =
+            new TestAnalyzerConfigOptions(new Dictionary<string, string>
+            {
+                ["build_property.MSBuildProjectDirectory"] = projectDirectory,
+            });
+
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => Empty;
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => Empty;
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_ProjectDirectory_MakesGeneratedInfoPathRelative(CancellationToken CancellationToken)
+    {
+        var projectDirectory = AppContext.BaseDirectory.TrimEnd(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var additionalPath = Path.Combine(
+            projectDirectory, "obj", "program.png.piet.txt");
+        var source = SampleSource("public partial string Run();");
+
+        // With and without a trailing directory separator.
+        foreach (var directory in new[]
+            { projectDirectory, projectDirectory + Path.DirectorySeparatorChar })
+        {
+            var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp12);
+            var syntaxTree = CSharpSyntaxTree.ParseText(
+                source, parseOptions, cancellationToken: CancellationToken);
+            var inputCompilation = baseCompilation.AddSyntaxTrees(syntaxTree);
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(
+                [new MethodGenerator().AsSourceGenerator()],
+                [new TestAdditionalText(additionalPath,
+                    MakeTransformedText("program.png", MinimalLightRedPng))],
+                parseOptions,
+                new TestAnalyzerConfigOptionsProvider(directory));
+            driver = driver.RunGeneratorsAndUpdateCompilation(
+                inputCompilation, out var outputCompilation, out var diagnostics,
+                CancellationToken);
+
+            await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+            var generated = string.Concat(
+                driver.GetRunResult().GeneratedTrees.Select(static t => t.ToString()));
+            await Assert.That(generated)
+                .Contains("path: \"obj/program.png.piet.txt\"")
+                .Because(generated);
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_AccessibilityVariants_GenerateMatchingModifier(CancellationToken CancellationToken)
+    {
+        string[] modifiers =
+            ["internal", "private", "protected", "private protected", "protected internal"];
+        foreach (var modifier in modifiers)
+        {
+            var (diagnostics, generated, _) = RunCoverage(
+                SampleSource($"{modifier} partial string Run();"),
+                CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                .IsEmpty()
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains($"{modifier} partial");
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_NullableStringDuplicates_ReportDuplicateParameter(CancellationToken CancellationToken)
+    {
+        string[] declarations =
+        [
+            // Explicit input already bound, plus a nullable string.
+            "public partial string Run(string input, string? extra);",
+            // Two nullable strings and no explicit input.
+            "public partial string Run(string? first, string? second);",
+        ];
+        foreach (var declaration in declarations)
+        {
+            var (diagnostics, _, _) = RunCoverage(
+                SampleSource(declaration), CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics).Contains(static x => x.Id == "PT0004")
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_RefKindParameters_ReportInvalidParameter(CancellationToken CancellationToken)
+    {
+        (string Declaration, string Expected)[] cases =
+        [
+            ("public partial string Run(in string input);", "in string input"),
+            ("public partial string Run(out string output);", "out string output"),
+            ("public partial string Run(ref string value);", "ref string value"),
+        ];
+        foreach (var (declaration, expected) in cases)
+        {
+            var (diagnostics, generated, _) = RunCoverage(
+                SampleSource(declaration), CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics).Contains(static x => x.Id == "PT0003")
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains(expected);
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_DataUrlVariants_GenerateMethods(CancellationToken CancellationToken)
+    {
+        var ppm = Convert.ToBase64String(
+            Encoding.ASCII.GetBytes("P3\n1 1\n255\n255 192 192\n"));
+        string[] imagePaths =
+        [
+            "data:text/plain,l_ C",
+            "data:text/ascii-piet++,~|",
+            $"data:image/x-portable-pixmap;base64,{ppm}",
+            // Unknown header parameters are skipped.
+            "data:text/ascii-piet;charset=utf-8,l_ C",
+        ];
+        foreach (var imagePath in imagePaths)
+        {
+            var (diagnostics, generated, _) = RunCoverage(
+                SampleSource("public partial string Run();", imagePath),
+                CancellationToken);
+
+            await Assert.That(diagnostics
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                .IsEmpty()
+                .Because($"{imagePath}: " +
+                    string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains("partial string Run");
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_DataUrlUnsupportedMimeType_ReportsGeneratorFailure(CancellationToken CancellationToken)
+    {
+        var (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();", "data:image/png,abc"),
+            CancellationToken);
+
+        await Assert.That(diagnostics).Contains(static x => x.Id == "CS8785")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_AdditionalFileEndsWithPathMatch_GeneratesMethod(CancellationToken CancellationToken)
+    {
+        var (diagnostics, generated, output) = RunCoverage(
+            SampleSource("public partial string Run();", "samples/program.png"),
+            CancellationToken,
+            new TestAdditionalText(
+                "obj/samples/program.png",
+                MakeTransformedText("program.png", MinimalLightRedPng)));
+
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(generated).Contains("partial string Run");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_HeaderEdgeCases(CancellationToken CancellationToken)
+    {
+        var payload = Convert.ToBase64String(MinimalLightRedPng);
+
+        // Unparsable codel-size header: falls back to the default.
+        var (diagnostics, generated, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=abc\n// PIET_LANGUAGE=Piet\n{payload}"));
+        await Assert.That(diagnostics
+                .Where(static d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty()
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial string Run");
+
+        // Unknown language header: not recognized as a header line, so it
+        // remains in the payload and Base64 extraction fails.
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=Foo\n{payload}"));
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+
+        // Whitespace-only additional text matched by exact path.
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText("program.png", "   "));
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+
+        // Single-line header with no payload.
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt", "// PIET_IMAGE_PATH=program.png"));
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+
+        // Transformed original path without an extension.
+        (diagnostics, generated, _) = RunCoverage(
+            SampleSource("public partial string Run();", "program"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.piet.txt",
+                MakeTransformedText("program", MinimalLightRedPng)));
+        await Assert.That(generated).Contains("partial string Run");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_PietPlusPlusIoProgram_NoRequiredInterfaceDiagnostics(CancellationToken CancellationToken)
+    {
+        // Adjacent colors encode OutInt (1 -> 23) and InChar (1 -> 7),
+        // with same-color and white neighbors that the scan skips.
+        var transformed = MakeTransformedText(
+            "io.appp", Encoding.ASCII.GetBytes("0m0|06~|"), "PietPlusPlus");
+
+        var (diagnostics, generated, output) = RunCoverage(
+            SampleSource("public partial string Run(string input);", "io.appp"),
+            CancellationToken,
+            new TestAdditionalText("obj/io.appp.piet.txt", transformed));
+
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics)
+            .DoesNotContain(static x => x.Id is "PT0007" or "PT0008");
+        await Assert.That(generated).Contains("PietPlusPlusRuntime");
     }
 }

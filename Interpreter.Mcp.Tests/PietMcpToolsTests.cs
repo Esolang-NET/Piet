@@ -301,6 +301,153 @@ public class PietMcpToolsTests
     }
 
     [Test]
+    public async Task RunAsync_NullSource_IsInvalidRequest()
+    {
+        var result = await PietMcpTools.RunAsync(null!);
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+    }
+
+    [Test]
+    public async Task RunAsync_SourceOverLengthCap_IsInvalidRequest()
+    {
+        var result = await PietMcpTools.RunAsync(
+            new string('l', PietMcpTools.MaxSourceLength + 1));
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+    }
+
+    [Test]
+    public async Task RunAsync_InputOverLengthCap_IsInvalidRequest()
+    {
+        var result = await PietMcpTools.RunAsync(
+            OutputCharProgram('A'),
+            input: new string('x', PietMcpTools.MaxInputLength + 1));
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+    }
+
+    [Test]
+    public async Task RunAsync_NonAsciiSource_IsParseError()
+    {
+        var result = await PietMcpTools.RunAsync("\u00e9");
+
+        await Assert.That(result.Status).IsEqualTo("parse_error");
+        await Assert.That(result.Error).IsNotNull();
+    }
+
+    [Test]
+    public async Task RunAsync_IntOutputOverLimit_HitsOutputLimit()
+    {
+        var result = await PietMcpTools.RunAsync(
+            Program((Push, 42), (OutInt, 1)), maxOutputBytes: 1);
+
+        await Assert.That(result.Status).IsEqualTo("output_limit");
+        await Assert.That(result.OutputText).IsEqualTo("4");
+        await Assert.That(result.Truncated).IsTrue();
+    }
+
+    [Test]
+    public async Task RunAsync_IntInputAtEof_PushesNothing()
+    {
+        var result = await PietMcpTools.RunAsync(Program((InInt, 1), (OutInt, 1)));
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+        await Assert.That(result.OutputText).IsEqualTo(string.Empty);
+    }
+
+    [Test]
+    public async Task RunAsync_DivideOverflow_IsRuntimeError()
+    {
+        // Command 6 is Divide; int.MinValue / -1 overflows.
+        var result = await PietMcpTools.RunAsync(
+            Program((InInt, 1), (InInt, 1), (6, 1), (OutInt, 1)),
+            input: "-2147483648\n-1\n");
+
+        await Assert.That(result.Status).IsEqualTo("runtime_error");
+        await Assert.That(result.Error).IsNotNull();
+    }
+
+    [Test]
+    public async Task RunAsync_SourceWithNewlines_Completes()
+    {
+        var result = await PietMcpTools.RunAsync(OutputCharProgram('A') + "\n");
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+        await Assert.That(result.OutputText).IsEqualTo("A");
+    }
+
+    [Test]
+    public async Task RunAsync_AsciiPietPlusPlus_UnknownChar_IsParseError()
+    {
+        var result = await PietMcpTools.RunAsync("!", format: "ascii-piet++");
+
+        await Assert.That(result.Status).IsEqualTo("parse_error");
+    }
+
+    [Test]
+    public async Task RunAsync_AsciiPietPlusPlus_NoTrailingMarker_Completes()
+    {
+        var result = await PietMcpTools.RunAsync("0", format: "ascii-piet++");
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+        await Assert.That(result.OutputText).IsEqualTo(string.Empty);
+    }
+
+    [Test]
+    public async Task RunAsync_TimeoutDuringParse_ReportsTimeout()
+    {
+        // A maximum-size single-row source cannot finish parsing within
+        // 1 ms; the timeout budget starts before parsing.
+        var result = await PietMcpTools.RunAsync(
+            new string('l', PietMcpTools.MaxSourceLength), timeoutMs: 1);
+
+        await Assert.That(result.Status).IsEqualTo("timeout");
+        await Assert.That(result.Steps).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RunAsync_PreCancelledToken_Throws()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var cancelled = false;
+        try
+        {
+            await PietMcpTools.RunAsync(
+                OutputCharProgram('A'), cancellationToken: cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        await Assert.That(cancelled).IsTrue();
+    }
+
+    [Test]
+    public async Task RunAsync_CancelledDuringExecution_Throws()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var run = PietMcpTools.RunAsync(
+            "lNkJ", timeoutMs: 30_000, maxSteps: PietMcpTools.MaxStepsCap,
+            cancellationToken: cancellation.Token);
+        await Task.Delay(300);
+        await cancellation.CancelAsync();
+
+        var cancelled = false;
+        try
+        {
+            await run;
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        await Assert.That(cancelled).IsTrue();
+    }
+
+    [Test]
     public async Task Protocol_ListToolsAndCall_RoundTrips()
     {
         using var clientToServer = new AnonymousPipeServerStream(PipeDirection.In);
