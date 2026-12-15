@@ -77,11 +77,13 @@ static class PietPlusPlusExecutor
     }
 
     internal static async IAsyncEnumerable<IOEvent> RunAsyncEnumerable(
-        PietProgram program,
+        PietContext context,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        context.Steps = 0;
         await Task.Yield();
 
+        var program = context.Program;
         var width = program.Width;
         var height = program.Height;
 
@@ -119,6 +121,7 @@ static class PietPlusPlusExecutor
                     var wy = ny;
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
+                        PietProcessor.CountStep(context);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -129,6 +132,8 @@ static class PietPlusPlusExecutor
                     }
                     break;
                 }
+
+                PietProcessor.CountStep(context);
 
                 if (blockColor is not (Black or White) && nextColor is not (Black or White))
                 {

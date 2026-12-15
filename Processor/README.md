@@ -53,6 +53,32 @@ Console.WriteLine($"Exit code: {exitCode}");
 Console.WriteLine($"Output: {output}");
 ```
 
+### Step Limit
+
+`PietContext.MaxSteps` bounds execution deterministically: one
+step is one successful move to the next color block (a command transition,
+entering/leaving white, or a white slide), while blocked move attempts do
+not count. Attempting a step beyond the limit throws
+`PietStepLimitException` before that step's command executes, and
+`PietContext.Steps` then holds the executed step count. The
+default (`null`) is unlimited.
+
+```csharp
+var context = new PietContext(program) { MaxSteps = 1_000_000 };
+var processor = new PietProcessor(context);
+try
+{
+    await foreach (var ev in processor.RunAsyncEnumerable())
+    {
+        // Handle events
+    }
+}
+catch (PietStepLimitException)
+{
+    // context.Steps == 1_000_000
+}
+```
+
 ## Current Status
 
 - `PietProcessor` executes parsed `PietProgram` instances.

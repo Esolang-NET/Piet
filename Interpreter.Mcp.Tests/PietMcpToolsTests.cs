@@ -108,9 +108,77 @@ public class PietMcpToolsTests
     public async Task RunAsync_InfiniteLoop_TimesOut()
     {
         // 2x2 color ring: the interpreter circulates forever.
-        var result = await PietMcpTools.RunAsync("lNkJ", timeoutMs: 300);
+        var result = await PietMcpTools.RunAsync(
+            "lNkJ", timeoutMs: 300, maxSteps: PietMcpTools.MaxStepsCap);
 
         await Assert.That(result.Status).IsEqualTo("timeout");
+    }
+
+    [Test]
+    public async Task RunAsync_InfiniteLoop_HitsStepLimit()
+    {
+        // 2x2 color ring: the interpreter circulates forever, so the step
+        // limit (not the timeout) must stop it.
+        var result = await PietMcpTools.RunAsync("lNkJ", maxSteps: 100, timeoutMs: 30_000);
+
+        await Assert.That(result.Status).IsEqualTo("step_limit");
+        await Assert.That(result.Steps).IsEqualTo(100);
+        await Assert.That(result.Error).IsNotNull();
+    }
+
+    [Test]
+    public async Task RunAsync_Completed_ReportsSteps()
+    {
+        var result = await PietMcpTools.RunAsync(OutputCharProgram('A'));
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+        await Assert.That(result.Steps).IsGreaterThanOrEqualTo(2);
+    }
+
+    [Test]
+    public async Task RunAsync_StepLimitBeforeOutput_ProducesNoOutput()
+    {
+        // Push is step 1; the output transition would be step 2.
+        var result = await PietMcpTools.RunAsync(OutputCharProgram('A'), maxSteps: 1, timeoutMs: 30_000);
+
+        await Assert.That(result.Status).IsEqualTo("step_limit");
+        await Assert.That(result.Steps).IsEqualTo(1);
+        await Assert.That(result.OutputText).IsEqualTo(string.Empty);
+    }
+
+    [Test]
+    public async Task RunAsync_NonPositiveMaxSteps_IsInvalidRequest()
+    {
+        var result = await PietMcpTools.RunAsync(OutputCharProgram('A'), maxSteps: 0);
+
+        await Assert.That(result.Status).IsEqualTo("invalid_request");
+        await Assert.That(result.Steps).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RunAsync_AsciiPietPlusPlus_HitsStepLimit()
+    {
+        var source = new string('0', 65) + "gS|" + new string(' ', 64) + "SSS|";
+        var result = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", maxSteps: 1, timeoutMs: 30_000);
+
+        await Assert.That(result.Status).IsEqualTo("step_limit");
+        await Assert.That(result.Steps).IsEqualTo(1);
+        await Assert.That(result.OutputText).IsEqualTo(string.Empty);
+        await Assert.That(result.Error).IsNotNull();
+    }
+
+    [Test]
+    public async Task RunAsync_StepLimit_PreservesPriorOutput()
+    {
+        // Push + output + push complete within 3 steps; the second output
+        // transition exceeds the limit, but prior output is kept.
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 'A'), (OutChar, 1));
+        var result = await PietMcpTools.RunAsync(source, timeoutMs: 30_000, maxSteps: 3);
+
+        await Assert.That(result.Status).IsEqualTo("step_limit");
+        await Assert.That(result.Steps).IsEqualTo(3);
+        await Assert.That(result.OutputText).IsEqualTo("A");
     }
 
     [Test]
@@ -259,6 +327,8 @@ public class PietMcpToolsTests
 
             var outputSchema = tools[0].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(outputSchema).Contains("completed");
+            await Assert.That(outputSchema).Contains("step_limit");
+            await Assert.That(outputSchema).Contains("steps");
             await Assert.That(outputSchema).Contains("output_limit");
             await Assert.That(outputSchema).Contains("parse_error");
 
@@ -270,6 +340,7 @@ public class PietMcpToolsTests
                 ?? throw new InvalidOperationException("structuredContent missing");
             await Assert.That(structured.GetProperty("status").GetString()).IsEqualTo("completed");
             await Assert.That(structured.GetProperty("outputText").GetString()).IsEqualTo("A");
+            await Assert.That(structured.GetProperty("steps").GetInt64()).IsGreaterThanOrEqualTo(2);
         }
         finally
         {
