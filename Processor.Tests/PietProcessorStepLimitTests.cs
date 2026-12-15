@@ -18,7 +18,7 @@ public sealed class PietProcessorStepLimitTests
     static async Task<List<IOEvent>> RunAsync(PietProcessor processor, CancellationToken cancellationToken = default)
     {
         var events = new List<IOEvent>();
-        await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken).ConfigureAwait(false))
+        await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken: cancellationToken).ConfigureAwait(false))
             events.Add(ioEvent);
         return events;
     }
@@ -215,7 +215,7 @@ public sealed class PietProcessorStepLimitTests
         var events = new List<IOEvent>();
         await Assert.ThrowsAsync<PietStepLimitException>(async () =>
         {
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(CancellationToken).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken: CancellationToken).ConfigureAwait(false))
                 events.Add(ioEvent);
         });
 

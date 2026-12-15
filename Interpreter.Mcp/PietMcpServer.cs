@@ -213,7 +213,7 @@ public static class PietMcpTools
         try
         {
             var processor = new PietProcessor(context);
-            await foreach (var ioEvent in processor.RunAsyncEnumerable(token).ConfigureAwait(false))
+            await foreach (var ioEvent in processor.RunAsyncEnumerable(cancellationToken: token).ConfigureAwait(false))
             {
                 switch (ioEvent)
                 {
