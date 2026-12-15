@@ -42,7 +42,7 @@ jobs:
           matched=false
           while IFS= read -r file; do
             case "$file" in
-              *.cs|*.csproj|*.slnx|*.props|*.targets|global.json|.github/workflows/*)
+              *.cs|*.csproj|*.slnx|*.props|*.targets|global.json|.github/workflows/*|.github/scripts/*)
                 echo "Matched: $file"
                 matched=true
                 break
@@ -241,9 +241,69 @@ jobs:
           name: artifacts
           path: artifacts/
 
+  coverage:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      # Coverage is measured in Debug (implicit configuration) on
+      # net11.0 and merged as a union over all test projects, because
+      # no single test project covers every product assembly.
+      # Line coverage must stay at 100%; the branch threshold is a
+      # ratchet floor (94.78% when this gate was introduced).
+      - name: Test with coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p coverage
+          for project in \
+            Parser.Tests \
+            Processor.Tests \
+            Generator.Tests \
+            Interpreter.Tests \
+            Interpreter.Mcp.Tests; do
+            dotnet test "$project"/*.csproj -f net11.0 -- \
+              --coverage \
+              --coverage-output-format cobertura \
+              --coverage-output "$PWD/coverage/$project.cobertura.xml"
+            test -s "coverage/$project.cobertura.xml"
+          done
+
+      - name: Check coverage thresholds
+        run: |
+          python3 .github/scripts/check_coverage.py \
+            --min-line 100 \
+            --min-branch 94 \
+            --require-assembly Esolang.Piet.Parser \
+            --require-assembly Esolang.Piet.Processor \
+            --require-assembly Esolang.Piet.Generator \
+            --require-assembly dotnet-piet \
+            --require-assembly dotnet-piet-mcp \
+            coverage/Parser.Tests.cobertura.xml \
+            coverage/Processor.Tests.cobertura.xml \
+            coverage/Generator.Tests.cobertura.xml \
+            coverage/Interpreter.Tests.cobertura.xml \
+            coverage/Interpreter.Mcp.Tests.cobertura.xml
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage
+          path: coverage
+
   gate:
     name: build-and-test
-    needs: [changes, build-and-test]
+    needs: [changes, build-and-test, coverage]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -253,12 +313,29 @@ jobs:
           set -euo pipefail
           changes_result="${{ needs.changes.result }}"
           build_result="${{ needs.build-and-test.result }}"
-          echo "changes=${changes_result}, build-and-test=${build_result}"
+          coverage_result="${{ needs.coverage.result }}"
+          echo "changes=${changes_result}, build-and-test=${build_result}, coverage=${coverage_result}"
           if [ "$changes_result" != "success" ]; then
             echo "Change detection job did not succeed: ${changes_result}"
             exit 1
           fi
-          if [ "$build_result" != "success" ] && [ "$build_result" != "skipped" ]; then
-            echo "Build and test job did not succeed: ${build_result}"
-            exit 1
+          run="${{ needs.changes.outputs.run }}"
+          if [ "$run" = "true" ]; then
+            if [ "$build_result" != "success" ]; then
+              echo "Build and test job did not succeed: ${build_result}"
+              exit 1
+            fi
+            if [ "$coverage_result" != "success" ]; then
+              echo "Coverage job did not succeed: ${coverage_result}"
+              exit 1
+            fi
+          else
+            if [ "$build_result" != "success" ] && [ "$build_result" != "skipped" ]; then
+              echo "Build and test job did not succeed: ${build_result}"
+              exit 1
+            fi
+            if [ "$coverage_result" != "success" ] && [ "$coverage_result" != "skipped" ]; then
+              echo "Coverage job did not succeed: ${coverage_result}"
+              exit 1
+            fi
           fi
