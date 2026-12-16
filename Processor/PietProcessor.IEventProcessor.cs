@@ -25,7 +25,7 @@ public sealed partial class PietProcessor : IEventProcessor
 
     async IAsyncEnumerable<IOEvent> RunCoreAsyncEnumerable(bool emitStepEvents, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        context.Steps = 0;
+        context.ResetRunState();
         if (context.Language == LanguageType.PietPlusPlus)
         {
             await foreach (var ev in PietPlusPlusExecutor.RunAsyncEnumerable(context, emitStepEvents, cancellationToken).ConfigureAwait(false))
@@ -51,6 +51,7 @@ public sealed partial class PietProcessor : IEventProcessor
             var blockColor = (byte)program[cx, cy];
             var blockCells = FloodFill(program.Codels, width, height, cx, cy);
             var moved = false;
+            PietStepInfo? stepInfo = null;
 
             for (var attempt = 0; attempt < 8; attempt++)
             {
@@ -72,7 +73,12 @@ public sealed partial class PietProcessor : IEventProcessor
                     var wy = ny;
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
-                        CountStep(context);
+                        CheckStepLimit(context);
+                        // Sliding through white executes no command; the
+                        // step enters the color the slide landed on.
+                        stepInfo = new PietStepInfo(
+                            null, (PietColor)blockColor, program[wx, wy],
+                            blockCells.Count, cx, cy, wx, wy);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -85,14 +91,16 @@ public sealed partial class PietProcessor : IEventProcessor
                     break;
                 }
 
-                CountStep(context);
+                CheckStepLimit(context);
 
+                string? commandName = null;
                 if (blockColor >= 2 && nextColor >= 2)
                 {
                     var hDiff = ((HueTable[nextColor] - HueTable[blockColor]) % 6 + 6) % 6;
                     var lDiff = ((LightnessTable[nextColor] - LightnessTable[blockColor]) % 3 + 3) % 3;
 
                     var commandIndex = hDiff * 3 + lDiff;
+                    commandName = CommandNames[commandIndex];
 
                     // Matching old mapping:
                     // 14: Input Int, 15: Input Char, 16: Output Int, 17: Output Char
@@ -120,16 +128,18 @@ public sealed partial class PietProcessor : IEventProcessor
                     {
                         if (stack.Count >= 1)
                         {
-                            var val = Pop(stack);
+                            var val = stack[^1];
                             yield return OutputInt(val);
+                            Pop(stack);
                         }
                     }
                     else if (commandIndex == 17) // Output Char
                     {
                         if (stack.Count >= 1)
                         {
-                            var val = Pop(stack);
+                            var val = stack[^1];
                             yield return OutputChar((char)val);
+                            Pop(stack);
                         }
                     }
                     else
@@ -138,6 +148,9 @@ public sealed partial class PietProcessor : IEventProcessor
                     }
                 }
 
+                stepInfo = new PietStepInfo(
+                    commandName, (PietColor)blockColor, (PietColor)nextColor,
+                    blockCells.Count, cx, cy, nx, ny);
                 cx = nx;
                 cy = ny;
                 moved = true;
@@ -145,10 +158,16 @@ public sealed partial class PietProcessor : IEventProcessor
             }
 
             if (!moved)
+            {
+                // Trapped: record the final direction pointer / codel
+                // chooser after the blocked-move retries.
+                context.UpdateTrapped(dp, cc);
                 break;
+            }
 
             // The step (including any I/O events it produced above) is
-            // complete; mark its boundary when opted in.
+            // complete; record its boundary before marking it.
+            context.UpdateBoundary(cx, cy, dp, cc, stack, stepInfo!);
             if (emitStepEvents)
                 yield return Step(context.Steps);
         }
