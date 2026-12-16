@@ -6,6 +6,11 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- `Esolang.Piet.Processor`: added step-boundary state reporting. `PietContext` now records the interpreter state at every completed step boundary and exposes it through the new `LastStep` property (`PietStepInfo`: command name, from/to colors, block size, and positions; the command is `null` for white slides) and `CaptureState()`, which returns a `PietStateSnapshot` (position, direction pointer, codel chooser, current block color and size, a copy of the stack as recursive `PietStackValue`s, and the Piet++ parent-stack depth). Capturing while a step is suspended at an I/O event returns the previous boundary, and a trapped program end records the final direction pointer / codel chooser after the blocked-move retries. Applies to both Piet and Piet++ execution; the Generator's generated runtime does not use `PietContext` and is unaffected.
+- `dotnet-piet-mcp`: added a `piet_step` tool for debugging. It re-executes the program statelessly from the start up to a total step count (`steps`, default 1,000, capped at 100,000,000; `0` observes the initial state) and returns the output so far plus the interpreter state (position, dp/cc, current block, last step, and the stack as recursive JSON, truncated to the top 256 elements / 1,024 nodes with the full depth reported). Input is passed in full on every call with `inputConsumed` reported; exhausting it stops with `waiting_input` (including an unterminated number line) unless `inputClosed` declares the input complete, in which case reads past the end push nothing as in `piet_run`.
+
 ### Changed
 
 - `Esolang.Piet.Generator`: generated declarations (generated methods, the Piet/Piet++ runtimes, and the generated attribute classes) now carry `[GeneratedCode("Esolang.Piet.Generator", "<version>")]`, with the version taken from the generator assembly's informational version, so coverage and analysis tools can include or exclude the generated code per declaration instead of by file name.
