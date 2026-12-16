@@ -12,7 +12,13 @@ excluded from the product totals. The one exception is an assembly
 named with --generated-assembly (the generator coverage probe, whose
 whole point is the emitted runtime compiled into it): its generated
 sources are measured separately, as a union over physical source
-lines, against --min-generated-line. An empty union, or a required
+lines, against --min-generated-line. Generated declarations carry
+GeneratedCodeAttribute, but cobertura reports do not record
+attributes and the Microsoft collector does not exclude by that
+attribute (verified: the probe total is unchanged with it), so the
+separation here stays file-name based; the attribute is what lets
+other coverage/analysis tools include or exclude per declaration.
+An empty union, or a required
 assembly missing from every
 report, is a failure: that is what a broken coverage setup (for
 example PDB source paths rewritten by PathMap) looks like, and it
