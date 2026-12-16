@@ -13,6 +13,7 @@ The format is based on Keep a Changelog.
 
 ### Fixed
 
+- `dotnet-piet`: `--piet-plus-plus` inline text and `.appp`/`.txt2` files now also execute in Piet++ mode; previously such sources were parsed as ascii-piet++ but run as Piet, so Piet++ extended colors could index outside the Piet hue table and crash.
 - `Esolang.Piet.Generator`: generated enumerable execution no longer terminates after the first output command; output bytes are yielded and execution continues.
 - `Esolang.Piet.Generator`: generated `PipeReader` number input now consumes one line at a time (waiting for a partial line to complete) instead of parsing and discarding the whole buffered content, so following character/number input is preserved.
 
