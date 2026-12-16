@@ -101,21 +101,27 @@ public sealed class PietProcessorStepLimitTests
         var context = new PietContext(RingProgram()) { MaxSteps = 1_000_000 };
         var processor = new PietProcessor(context);
 
-        using var firstRunCancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
-        // Start the first run (it yields no events for the ring, so drive
-        // it on a worker and give it a moment to enter the loop).
-        var firstRun = Task.Run(
-            async () => await RunAsync(processor, firstRunCancellation.Token).ConfigureAwait(false),
-            CancellationToken);
-        await Task.Delay(100, CancellationToken).ConfigureAwait(false);
+        // Deterministic: pause the first run at its first step event.
+        // The run guard is held while the enumerator is alive, with no
+        // worker thread or wall-clock delay involved (the previous
+        // Task.Run + Delay form raced the ring against MaxSteps and
+        // flaked on fast machines).
+        var enumerator = processor
+            .RunAsyncEnumerable(emitStepEvents: true, cancellationToken: CancellationToken)
+            .GetAsyncEnumerator(CancellationToken);
+        try
+        {
+            await Assert.That(await enumerator.MoveNextAsync().ConfigureAwait(false)).IsTrue();
+            await Assert.That(enumerator.Current).IsTypeOf<IOEvent.StepEvent>();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await RunAsync(processor, CancellationToken).ConfigureAwait(false));
-
-        await firstRunCancellation.CancelAsync().ConfigureAwait(false);
-        await firstRun.ConfigureAwait(false);
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await RunAsync(processor, CancellationToken).ConfigureAwait(false));
+        }
+        finally
+        {
+            await enumerator.DisposeAsync().ConfigureAwait(false);
+        }
     }
-
     [Test]
     [Timeout(Constant.Timeout)]
     public async Task Run_CompletedProgram_CountsSteps(CancellationToken CancellationToken)
