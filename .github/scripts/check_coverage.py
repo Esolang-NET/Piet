@@ -8,7 +8,12 @@ projects), so the gate is evaluated on the line-level union of all
 reports rather than per project.
 
 Generated sources (*.g.cs / *.generated.cs, anything under obj/) are
-excluded. An empty union, or a required assembly missing from every
+excluded from the product totals. The one exception is an assembly
+named with --generated-assembly (the generator coverage probe, whose
+whole point is the emitted runtime compiled into it): its generated
+sources are measured separately, as a union over physical source
+lines, against --min-generated-line. An empty union, or a required
+assembly missing from every
 report, is a failure: that is what a broken coverage setup (for
 example PDB source paths rewritten by PathMap) looks like, and it
 must not pass as a vacuous 100%.
@@ -45,7 +50,21 @@ def main():
     parser.add_argument("--require-assembly", action="append", default=[],
                         metavar="NAME",
                         help="assembly that must appear in the merged reports")
+    parser.add_argument("--generated-assembly", action="append", default=[],
+                        metavar="NAME",
+                        help="assembly whose generated sources are measured "
+                             "separately (coverage probe)")
+    parser.add_argument("--min-generated-line", type=float, default=0.0,
+                        help="minimum generated-source line coverage percent "
+                             "for --generated-assembly (default: 0)")
+    parser.add_argument("--min-generated-lines", type=int, default=0,
+                        help="minimum generated-source line count for "
+                             "--generated-assembly; guards against a "
+                             "runtime silently disappearing from the probe")
     args = parser.parse_args()
+    if bool(args.generated_assembly) != (args.min_generated_line > 0):
+        parser.error("--generated-assembly and --min-generated-line "
+                     "must be given together")
 
     # (assembly, class, filename, line) -> [hits, branch_covered, branch_total]
     # Class name is part of the key so compiler-generated classes
@@ -53,6 +72,10 @@ def main():
     # method are not masked by the enclosing method's hits.
     lines = {}
     excluded = set()
+    # (assembly, filename, line) -> hits, for --generated-assembly only.
+    # Physical lines, not per-class: state machines duplicate the same
+    # source lines under several class names.
+    generated_lines = {}
     for path in args.reports:
         try:
             root = ET.parse(path).getroot()
@@ -65,12 +88,23 @@ def main():
             assembly = package.get("name")
             for cls in package.iter("class"):
                 filename = (cls.get("filename") or "").replace("\\", "/")
+                if assembly in args.generated_assembly and not is_generated(filename):
+                    continue
                 if not filename:
                     print(f"error: class without filename in {path}",
                           file=sys.stderr)
                     return 1
                 if is_generated(filename):
-                    excluded.add(filename)
+                    if assembly not in args.generated_assembly:
+                        excluded.add(filename)
+                        continue
+                    class_lines = cls.find("lines")
+                    if class_lines is None:
+                        continue
+                    for line in class_lines.iter("line"):
+                        key = (assembly, filename, int(line.get("number")))
+                        generated_lines[key] = max(
+                            generated_lines.get(key, 0), int(line.get("hits")))
                     continue
                 class_lines = cls.find("lines")
                 if class_lines is None:
@@ -164,6 +198,32 @@ def main():
         failed = True
     for (assembly, filename), numbers in sorted(uncovered.items()):
         print(f"uncovered {assembly} {filename}: {numbers}")
+    for assembly in args.generated_assembly:
+        stats = [hits for (name, _filename, _number), hits
+                 in generated_lines.items() if name == assembly]
+        if not stats:
+            print(f"error: generated assembly missing from coverage: "
+                  f"{assembly}", file=sys.stderr)
+            failed = True
+            continue
+        if len(stats) < args.min_generated_lines:
+            print(f"error: generated assembly {assembly} has only "
+                  f"{len(stats)} generated lines, below "
+                  f"{args.min_generated_lines}; a runtime may have "
+                  f"stopped being emitted", file=sys.stderr)
+            failed = True
+        uncovered_generated = sorted(
+            number for (name, _filename, number), hits
+            in generated_lines.items() if name == assembly and hits == 0)
+        print(f"uncovered generated {assembly}: {uncovered_generated}")
+        covered = sum(1 for hits in stats if hits > 0)
+        generated_pct = 100.0 * covered / len(stats)
+        print(f"{assembly} (generated): line {covered}/{len(stats)} = "
+              f"{generated_pct:.2f}%")
+        if generated_pct < args.min_generated_line:
+            print(f"error: generated line coverage {generated_pct:.2f}% "
+                  f"is below {args.min_generated_line}%", file=sys.stderr)
+            failed = True
     if line_pct < args.min_line:
         print(f"error: line coverage {line_pct:.2f}% is below {args.min_line}%",
               file=sys.stderr)

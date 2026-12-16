@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Coverage probe for the code the source generator emits.
+
+    The generator's own coverage gate excludes *.g.cs, so the emitted
+    runtime (PietRuntime / PietPlusPlusRuntime) was never measured:
+    generator tests emit in-memory assemblies without PDBs, which the
+    coverage collector cannot map back to generated source lines.
+
+    This project applies the generator for real, so the emitted
+    runtime is compiled into this assembly with a PDB. Generator.Tests
+    references it (net11.0 only, matching the coverage job) and calls
+    the generated methods; the coverage gate then measures the
+    generated file of this assembly separately from product code.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Esolang.Piet.Generator.CoverageProbe</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <!-- Probe declarations are test fixtures, not a public API surface. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Use local source generator project as analyzer during repository development -->
+    <ProjectReference Include="..\Generator\Esolang.Piet.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="IncludeAnalyzerDependencies" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <!-- Keep local development aligned with the packed analyzer layout: the generator is referenced once,
+          while its non-analyzer dependencies are provided from the same build output folder. -->
+      <Analyzer Include="..\Generator\bin\$(Configuration)\netstandard2.0\*.dll"
+                Exclude="..\Generator\bin\$(Configuration)\netstandard2.0\Esolang.Piet.Generator.dll" />
+    </ItemGroup>
+  </Target>
+
+  <!-- ProjectReference does not bring buildTransitive targets, so import local targets explicitly. -->
+  <Import Project="..\Generator\buildTransitive\Esolang.Piet.Generator.targets" Condition="Exists('..\Generator\buildTransitive\Esolang.Piet.Generator.targets')" />
+
+</Project>

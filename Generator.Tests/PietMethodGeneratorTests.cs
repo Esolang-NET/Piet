@@ -1198,7 +1198,7 @@ public class MethodGeneratorTests
                 .Contains("ReadAsync(default(global::System.Threading.CancellationToken)).AsTask().GetAwaiter().GetResult();")
                 .Because("Expected synchronous PipeReader.ReadAsync bridge path was not found in generated code.");
             await Assert.That(generatedText)
-                .Contains("global::System.Buffers.BuffersExtensions.ToArray(__buffer)")
+                .Contains("global::System.Buffers.BuffersExtensions.ToArray(__line)")
                 .Because("Expected PipeReader number-read conversion path was not found in generated code.");
         }
         catch (Exception e) when (e is AssertionException or TargetInvocationException)
@@ -1245,7 +1245,7 @@ public class MethodGeneratorTests
                 .Contains("await input.ReadAsync(__ct).ConfigureAwait(false);")
                 .Because("Expected PipeReader.ReadAsync await path was not found in generated code.");
             await Assert.That(generatedText)
-                .Contains("global::System.Buffers.BuffersExtensions.ToArray(__buffer)")
+                .Contains("global::System.Buffers.BuffersExtensions.ToArray(__line)")
                 .Because("Expected PipeReader buffer conversion path was not found in generated code.");
         }
         catch (Exception e) when (e is AssertionException or TargetInvocationException)

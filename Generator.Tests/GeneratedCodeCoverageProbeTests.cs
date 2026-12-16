@@ -1,0 +1,274 @@
+#if NET11_0_OR_GREATER
+using System.IO.Pipelines;
+using System.Text;
+using Esolang.Piet.Generator.CoverageProbe;
+using Microsoft.Extensions.Logging;
+
+namespace Esolang.Piet.Generator.Tests;
+
+// Executes the methods generated into Generator.CoverageProbe so the
+// emitted runtime (PietRuntime / PietPlusPlusRuntime) runs under the
+// coverage collector. The CI coverage gate measures the generated
+// file of the probe assembly separately from product code; these
+// tests are what drives it.
+//
+// Note: the generated runtime writes out-number as a single byte
+// (same as out-char), unlike the Processor, which writes decimal
+// text. Expectations below follow the generated runtime.
+public sealed class GeneratedCodeCoverageProbeTests
+{
+    sealed class ListLogger : ILogger
+    {
+        public List<string> Logs { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Logs.Add(formatter(state, exception));
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_SyncShapes(CancellationToken cancellationToken)
+    {
+        _ = cancellationToken;
+        await Assert.That(PietProbe.RunSync()).IsEqualTo("AA");
+        await Assert.That(PietProbe.RunSyncWithInput("10\nA")).IsEqualTo("K");
+
+        var writer = new StringWriter();
+        PietProbe.RunSyncToTextWriter(writer);
+        await Assert.That(writer.ToString()).IsEqualTo("\u000e\u0003\0\0");
+
+        var logger = new ListLogger();
+        var logWriter = new StringWriter();
+        PietProbe.RunSyncWithLogger(logWriter, logger);
+        await Assert.That(logWriter.ToString()).IsEqualTo("\u0002\u0001\u0003");
+        await Assert.That(logger.Logs).IsNotEmpty();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_AsyncShapes(CancellationToken cancellationToken)
+    {
+        await Assert.That(await PietProbe.RunAsync(cancellationToken)).IsEqualTo("AA");
+        await Assert.That(await PietProbe.RunValueTaskAsync("10\nA", cancellationToken)).IsEqualTo("K");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_EnumerableShapes(CancellationToken cancellationToken)
+    {
+        var bytes = PietProbe.RunEnumerable().ToArray();
+        await Assert.That(Encoding.UTF8.GetString(bytes)).IsEqualTo("AA");
+
+        var asyncBytes = new List<byte>();
+        await foreach (var b in PietProbe.RunAsyncEnumerable("10\nA", cancellationToken))
+            asyncBytes.Add(b);
+        await Assert.That(Encoding.UTF8.GetString([.. asyncBytes])).IsEqualTo("K");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_ReaderWriterShapes(CancellationToken cancellationToken)
+    {
+        await Assert.That(PietProbe.RunWithTextReader(new StringReader("10\nA"))).IsEqualTo("K");
+
+        var inputPipe = new Pipe();
+        await inputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), cancellationToken);
+        await inputPipe.Writer.CompleteAsync();
+        await Assert.That(PietProbe.RunWithPipeReader(inputPipe.Reader)).IsEqualTo("K");
+
+        var outputPipe = new Pipe();
+        PietProbe.RunWithPipeWriter(outputPipe.Writer);
+        await outputPipe.Writer.CompleteAsync();
+        var result = await new StreamReader(outputPipe.Reader.AsStream()).ReadToEndAsync(cancellationToken);
+        await Assert.That(result).IsEqualTo("AA");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietPlusPlusProbe_AllShapes(CancellationToken cancellationToken)
+    {
+        await Assert.That(PietPlusPlusProbe.RunSync()).IsEqualTo("AA");
+        await Assert.That(PietPlusPlusProbe.RunSyncWithInput("10\nA")).IsEqualTo("K");
+        await Assert.That(await PietPlusPlusProbe.RunAsync(cancellationToken)).IsEqualTo("AA");
+        await Assert.That(await PietPlusPlusProbe.RunValueTaskAsync("10\nA", cancellationToken)).IsEqualTo("K");
+
+        var bytes = PietPlusPlusProbe.RunEnumerable().ToArray();
+        await Assert.That(Encoding.UTF8.GetString(bytes)).IsEqualTo("AA");
+
+        var asyncBytes = new List<byte>();
+        await foreach (var b in PietPlusPlusProbe.RunAsyncEnumerable("10\nA", cancellationToken))
+            asyncBytes.Add(b);
+        await Assert.That(Encoding.UTF8.GetString([.. asyncBytes])).IsEqualTo("K");
+
+        var writer = new StringWriter();
+        var plusPlusLogger = new ListLogger();
+        PietPlusPlusProbe.RunSyncWithLogger(writer, plusPlusLogger);
+        await Assert.That(writer.ToString()).IsEqualTo("AA");
+        // The Piet++ runtime accepts the logger argument for a uniform
+        // call shape but does not log.
+        await Assert.That(plusPlusLogger.Logs).IsEmpty();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_ArithmeticAndRollShapes(CancellationToken cancellationToken)
+    {
+        await Assert.That(await PietProbe.RunArithmeticAsync(cancellationToken))
+            .IsEqualTo("\u000e\u0003\0\0");
+        await Assert.That(Encoding.UTF8.GetString([.. PietProbe.RunArithmeticEnumerable()]))
+            .IsEqualTo("\u000e\u0003\0\0");
+
+        var rollBytes = new List<byte>();
+        await foreach (var b in PietProbe.RunRollAsyncEnumerable(cancellationToken))
+            rollBytes.Add(b);
+        byte[] expectedRoll = [2, 1, 3];
+        await Assert.That(rollBytes.ToArray()).IsEquivalentTo(expectedRoll);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_AllCommandsShapes(CancellationToken cancellationToken)
+    {
+        byte[] expected =
+        [
+            9, 3, 18, 3, 1,       // arithmetic
+            0, 8, 0, 8,           // divide/mod by zero
+            1, 0, 1, 0,           // not / greater
+            7, 7, 7, 2, 1, 3,    // dup / pop / roll
+            (byte)'A', (byte)'B', (byte)'C', // pointer / switch
+            42, (byte)'Z',        // input
+        ];
+        var expectedString = Encoding.UTF8.GetString(expected);
+        await Assert.That(PietProbe.RunAllCommands("42\nZ")).IsEqualTo(expectedString);
+        await Assert.That(await PietProbe.RunAllCommandsAsync("42\nZ", cancellationToken))
+            .IsEqualTo(expectedString);
+        await Assert.That(PietProbe.RunAllCommandsEnumerable("42\nZ").ToArray())
+            .IsEquivalentTo(expected);
+
+        var asyncBytes = new List<byte>();
+        await foreach (var b in PietProbe.RunAllCommandsAsyncEnumerable("42\nZ", cancellationToken))
+            asyncBytes.Add(b);
+        await Assert.That(asyncBytes.ToArray()).IsEquivalentTo(expected);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietPlusPlusProbe_AllCommandsShapes(CancellationToken cancellationToken)
+    {
+        // Out-int writes a single byte in the generated runtime.
+        byte[] expected =
+        [
+            9, 3, 18, 3, 1, 251, 1, 0, 1, 1, 1, // arithmetic (-5 as byte)
+            0, 8, 0, 8,                          // divide/mod by zero
+            7, 7, 7, 2, 1, 3,                    // stack / roll
+            0, 1, 7, 1, 9, 7,                    // nested stacks
+            (byte)'A', (byte)'B', (byte)'C',      // pointer / toggle
+            42, (byte)'Z',                        // input
+        ];
+        // String-returning shapes decode the output bytes as UTF-8,
+        // so the -5 byte becomes the replacement character there.
+        var expectedString = Encoding.UTF8.GetString(expected);
+        await Assert.That(PietPlusPlusProbe.RunAllCommands("42\nZ")).IsEqualTo(expectedString);
+        await Assert.That(await PietPlusPlusProbe.RunAllCommandsAsync("42\nZ", cancellationToken))
+            .IsEqualTo(expectedString);
+        await Assert.That(PietPlusPlusProbe.RunAllCommandsEnumerable("42\nZ").ToArray())
+            .IsEquivalentTo(expected);
+
+        var asyncBytes = new List<byte>();
+        await foreach (var b in PietPlusPlusProbe.RunAllCommandsAsyncEnumerable("42\nZ", cancellationToken))
+            asyncBytes.Add(b);
+        await Assert.That(asyncBytes.ToArray()).IsEquivalentTo(expected);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Probe_WhiteSlideShapes(CancellationToken cancellationToken)
+    {
+        await Assert.That(PietProbe.RunWhiteSlide()).IsEqualTo("");
+        await Assert.That(await PietProbe.RunWhiteSlideAsync(cancellationToken)).IsEqualTo("");
+        await Assert.That(PietProbe.RunWhiteSlideEnumerable().ToArray()).IsEmpty();
+        var pietBytes = new List<byte>();
+        await foreach (var b in PietProbe.RunWhiteSlideAsyncEnumerable(cancellationToken))
+            pietBytes.Add(b);
+        await Assert.That(pietBytes).IsEmpty();
+
+        await Assert.That(PietPlusPlusProbe.RunWhiteSlide()).IsEqualTo("");
+        await Assert.That(await PietPlusPlusProbe.RunWhiteSlideAsync(cancellationToken)).IsEqualTo("");
+        await Assert.That(PietPlusPlusProbe.RunWhiteSlideEnumerable().ToArray()).IsEmpty();
+        var plusPlusBytes = new List<byte>();
+        await foreach (var b in PietPlusPlusProbe.RunWhiteSlideAsyncEnumerable(cancellationToken))
+            plusPlusBytes.Add(b);
+        await Assert.That(plusPlusBytes).IsEmpty();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Probe_InputWithoutInterfaceThrows(CancellationToken cancellationToken)
+    {
+        await Assert.That(() => PietProbe.RunInputWithoutInterface())
+            .Throws<InvalidOperationException>();
+        await Assert.That(async () => await PietProbe.RunInputWithoutInterfaceAsync(cancellationToken))
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => PietPlusPlusProbe.RunInputWithoutInterface())
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_PipeReaderEmptyAndPartial(CancellationToken cancellationToken)
+    {
+        var emptyPipe = new Pipe();
+        await emptyPipe.Writer.CompleteAsync();
+        await Assert.That(PietProbe.RunWithPipeReader(emptyPipe.Reader)).IsEqualTo("");
+
+        // Number arrives without a newline and the pipe stays open:
+        // the reader must wait for more data instead of consuming a
+        // partial line, then finish when the rest arrives.
+        var partialPipe = new Pipe();
+        await partialPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10"), cancellationToken);
+        var run = PietProbe.RunWithPipeReaderAsync(partialPipe.Reader, cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await Assert.That(run.IsCompleted).IsFalse();
+        await partialPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("\nA"), cancellationToken);
+        await partialPipe.Writer.CompleteAsync();
+        await Assert.That(await run).IsEqualTo("K");
+
+        // Two numbers on separate lines are consumed one line at a
+        // time, not as one buffer-wide parse.
+        var twoNumbersPipe = new Pipe();
+        await twoNumbersPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\n32\n"), cancellationToken);
+        await twoNumbersPipe.Writer.CompleteAsync();
+        await Assert.That(PietProbe.RunTwoNumbers(twoNumbersPipe.Reader)).IsEqualTo("*");
+
+        // Final number without a trailing newline, and an invalid
+        // line (parses as no input, so nothing is pushed).
+        var noNewlinePipe = new Pipe();
+        await noNewlinePipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\n32"), cancellationToken);
+        await noNewlinePipe.Writer.CompleteAsync();
+        await Assert.That(PietProbe.RunTwoNumbers(noNewlinePipe.Reader)).IsEqualTo("*");
+
+        var invalidPipe = new Pipe();
+        await invalidPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("abc\n32\n"), cancellationToken);
+        await invalidPipe.Writer.CompleteAsync();
+        // First number missing: add has one operand, dup/out emit 32.
+        await Assert.That(PietProbe.RunTwoNumbers(invalidPipe.Reader)).IsEqualTo(" ");
+
+        var emptyAsyncPipe = new Pipe();
+        await emptyAsyncPipe.Writer.CompleteAsync();
+        await Assert.That(await PietProbe.RunWithPipeReaderAsync(emptyAsyncPipe.Reader, cancellationToken))
+            .IsEqualTo("");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Probe_InputAtEof(CancellationToken cancellationToken)
+    {
+        // Input commands at EOF push nothing; the add/dup/out chain
+        // then has too few operands and produces no output.
+        await Assert.That(PietProbe.RunSyncWithInput("")).IsEqualTo("");
+        await Assert.That(PietPlusPlusProbe.RunSyncWithInput("")).IsEqualTo("");
+        await Assert.That(await PietProbe.RunValueTaskAsync("", cancellationToken)).IsEqualTo("");
+    }
+}
+#endif

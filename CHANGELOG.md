@@ -6,6 +6,11 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Esolang.Piet.Generator`: generated enumerable execution no longer terminates after the first output command; output bytes are yielded and execution continues.
+- `Esolang.Piet.Generator`: generated `PipeReader` number input now consumes one line at a time (waiting for a partial line to complete) instead of parsing and discarding the whole buffered content, so following character/number input is preserved.
+
 ## [4.0.0-alpha.2] - 2026-12-15
 
 ### Changed

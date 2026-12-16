@@ -777,19 +777,36 @@ public partial class MethodGenerator : IIncrementalGenerator
                 builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
-                    var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    while (true)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-                        return null;
+                        var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                        var __buffer = __result.Buffer;
+                        if (__result.IsCanceled)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            return null;
+                        }
+                        if (__buffer.IsEmpty)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            if (__result.IsCompleted)
+                                return null;
+                            continue;
+                        }
+
+                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
+                        if (__newline is null && !__result.IsCompleted)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            continue;
+                        }
+
+                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
+                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
+                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __text = __text.Trim();
+                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
-
-                    var __text = System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__buffer));
-                    {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-
-                    __text = __text.Trim();
-                    return int.TryParse(__text, out var __n) ? __n : (int?)null;
                 }
 
                 int? __pietReadChar()
@@ -819,19 +836,36 @@ public partial class MethodGenerator : IIncrementalGenerator
                 builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    while (true)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-                        return null;
+                        var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                        var __buffer = __result.Buffer;
+                        if (__result.IsCanceled)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            return null;
+                        }
+                        if (__buffer.IsEmpty)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            if (__result.IsCompleted)
+                                return null;
+                            continue;
+                        }
+
+                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
+                        if (__newline is null && !__result.IsCompleted)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            continue;
+                        }
+
+                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
+                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
+                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __text = __text.Trim();
+                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
-
-                    var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__buffer));
-                    {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-
-                    __text = __text.Trim();
-                    return int.TryParse(__text, out var __n) ? __n : (int?)null;
                 }
 
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
@@ -906,6 +940,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadChar,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     );
                     return 0;
@@ -944,6 +979,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                 }
@@ -962,6 +998,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                     return 0;
@@ -981,6 +1018,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                 }
@@ -999,6 +1037,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                     return 0;
@@ -1019,6 +1058,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadChar,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     );
                     var __pietString = global::System.Text.Encoding.UTF8.GetString(
@@ -1049,6 +1089,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
 
@@ -1080,6 +1121,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
 
@@ -1109,6 +1151,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                     __pietReadNumber,
                     __pietReadChar,
                     {{logParameter}}
+                    index: 0,
                     {{ctParameter}}))
                 {
                     yield return __pietByte;
@@ -1128,6 +1171,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                     __pietReadNumberAsync,
                     __pietReadCharAsync,
                     {{logParameter}}
+                    index: 0,
                     {{ctParameter}}))
                 {
                     yield return __pietByte;

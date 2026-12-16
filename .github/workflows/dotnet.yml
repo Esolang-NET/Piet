@@ -261,6 +261,10 @@ jobs:
       # no single test project covers every product assembly.
       # Line coverage must stay at 100%; the branch threshold is a
       # ratchet floor (94.78% when this gate was introduced).
+      # The generator coverage probe assembly is measured separately:
+      # it contains the emitted runtime, so its generated sources get
+      # their own ratchet floor (92.27% when introduced) instead of
+      # being excluded like other generated code.
       - name: Test with coverage
         shell: bash
         run: |
@@ -284,6 +288,9 @@ jobs:
           python3 .github/scripts/check_coverage.py \
             --min-line 100 \
             --min-branch 94 \
+            --generated-assembly Esolang.Piet.Generator.CoverageProbe \
+            --min-generated-line 92 \
+            --min-generated-lines 1900 \
             --require-assembly Esolang.Piet.Parser \
             --require-assembly Esolang.Piet.Processor \
             --require-assembly Esolang.Piet.Generator \
