@@ -321,6 +321,52 @@ public class ProgramTests
 
     [Test]
     [NotInParallel]
+    public async Task RunAsync_AsciiPietPlusPlusTextOption_ExtendedColor_ExecutesAsPietPlusPlus(CancellationToken CancellationToken)
+    {
+        // Piet++: push 65 (block of color 1), then out-char via color 17 -> 55.
+        // Color 55 is a Piet++ extended color, so executing this program in
+        // Piet mode would index outside the Piet hue table.
+        var source = new string('0', 65) + "gS|" + new string(' ', 64) + "SSS|";
+        using var writer = new StringWriter(new StringBuilder());
+        await Assert.That(RunAsync(["--ascii-piet-text", source, "--piet-plus-plus"], writer: writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+        await Assert.That(writer.ToString()).IsEqualTo("A");
+    }
+
+    [Test]
+    [NotInParallel]
+    [Arguments(".appp")]
+    [Arguments(".txt2")]
+    [Arguments(".APPP")]
+    public async Task RunAsync_AsciiPietPlusPlusFile_ExtendedColor_ExecutesAsPietPlusPlus(string extension, CancellationToken CancellationToken)
+    {
+        // Same extended-color program as the inline-text test, via an
+        // .appp/.txt2 file (which the parser treats as ascii-piet++).
+        var source = new string('0', 65) + "gS|" + new string(' ', 64) + "SSS|";
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}{extension}");
+        using var writer = new StringWriter(new StringBuilder());
+        try
+        {
+            await File.WriteAllTextAsync(path, source, CancellationToken);
+            await Assert.That(RunAsync([path], writer: writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(writer.ToString()).IsEqualTo("A");
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ImageWithPietPlusPlusOption_ExecutesAsPiet(CancellationToken CancellationToken)
+    {
+        // For image sources --piet-plus-plus only selects the ascii-piet++
+        // output format; the image is parsed and executed as Piet.
+        var path = FindFileInRepository("samples", "Generator.UseConsole", "samples", "hello-world.png");
+        using var writer = new StringWriter(new StringBuilder());
+        await Assert.That(RunAsync([path, "--piet-plus-plus"], writer: writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+        await Assert.That(writer.ToString().TrimEnd('\r', '\n')).IsEqualTo("Hello, world!");
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task RunAsync_AsciiPietPlusPlusTextOption_WithAlternateEolMarker_Executes(CancellationToken CancellationToken)
     {
         using var writer = new StringWriter(new StringBuilder());

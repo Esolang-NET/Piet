@@ -10,20 +10,30 @@ static class PietCommandActions
     public static async Task<int> RunAsync(string? path, string? asciiPietText, int codelSize, bool asciiPiet, bool pietPlusPlus, CancellationToken cancellationToken)
     {
         PietProgram program;
+        LanguageType language;
         if (!string.IsNullOrWhiteSpace(asciiPietText))
         {
             var bytes = Encoding.ASCII.GetBytes(asciiPietText);
             program = PietParser.Parse(bytes, pietPlusPlus ? ".appp" : ".txt", codelSize, cancellationToken);
+            language = pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet;
         }
         else
         {
             program = PietParser.Parse(path!, codelSize, cancellationToken);
+            // The parser treats .appp/.txt2 files as ascii-piet++, so execute
+            // them as Piet++ too; --piet-plus-plus alone only selects the
+            // output format for other file sources parsed as Piet.
+            var ext = Path.GetExtension(path!);
+            language = ext.Equals(".appp", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".txt2", StringComparison.OrdinalIgnoreCase)
+                ? LanguageType.PietPlusPlus
+                : LanguageType.Piet;
         }
 
         if (asciiPiet)
             return pietPlusPlus ? WriteAsciiPietPlusPlus(program) : await WriteAsciiPietAsync(program);
 
-        var processor = new PietProcessor(program);
+        var processor = new PietProcessor(program, language);
         return await processor.RunToConsoleAsync(cancellationToken);
     }
 
