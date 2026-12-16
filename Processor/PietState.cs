@@ -92,16 +92,23 @@ public sealed record PietStepInfo(
 /// <param name="CodelChooser">Codel chooser: 0 = left, 1 = right.</param>
 /// <param name="BlockColor">
 /// Color of the block at the current position. In Piet++ this is the
-/// raw color index (0-63) cast to <see cref="PietColor"/> (0 = black,
-/// 63 = white). <see cref="PietColor.Black"/> for an empty program.
+/// raw 6-bit color value (0-63) cast to <see cref="PietColor"/>:
+/// 0 is black and 63 is white, and the other values overlap the named
+/// standard Piet colors numerically without meaning them (for example
+/// the Piet++ color r0g0b1 has the value 1, which is
+/// <see cref="PietColor.White"/> in standard Piet), so in Piet++ only
+/// the numeric value is meaningful. <see cref="PietColor.Black"/>
+/// for an empty program.
 /// </param>
 /// <param name="BlockSize">
 /// Number of codels in the block at the current position; zero for an
 /// empty program.
 /// </param>
 /// <param name="Stack">
-/// Current stack, bottom element first. In Piet++ this is the stack
-/// currently navigated into; parent stacks are not included (see
+/// Current stack, bottom element first, as bounded by the
+/// <see cref="PietContext.CaptureState"/> limits (the top elements
+/// are kept). In Piet++ this is the stack currently navigated into;
+/// parent stacks are not included (see
 /// <paramref name="ParentStackDepth"/>).
 /// </param>
 /// <param name="ParentStackDepth">
@@ -112,6 +119,16 @@ public sealed record PietStepInfo(
 /// The most recently completed step, or <see langword="null"/> before
 /// the first step completes.
 /// </param>
+/// <param name="StackDepth">
+/// Total number of values on the current stack before any
+/// <see cref="PietContext.CaptureState"/> limit was applied,
+/// including values omitted from <paramref name="Stack"/>.
+/// </param>
+/// <param name="StackTruncated">
+/// Whether <paramref name="Stack"/> omits anything: elements cut by
+/// the capture limits, contents cut at the depth limit, or a
+/// self-containing Piet++ stack cut at the repetition.
+/// </param>
 public sealed record PietStateSnapshot(
     int X,
     int Y,
@@ -121,4 +138,6 @@ public sealed record PietStateSnapshot(
     int BlockSize,
     IReadOnlyList<PietStackValue> Stack,
     int ParentStackDepth,
-    PietStepInfo? LastStep);
+    PietStepInfo? LastStep,
+    int StackDepth,
+    bool StackTruncated);

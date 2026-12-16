@@ -135,7 +135,7 @@ static class PietPlusPlusExecutor
                     var wy = ny;
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
-                        PietProcessor.CountStep(context);
+                        PietProcessor.CheckStepLimit(context);
                         // Sliding through white executes no command; the
                         // step enters the color the slide landed on.
                         stepInfo = new PietStepInfo(
@@ -152,7 +152,7 @@ static class PietPlusPlusExecutor
                     break;
                 }
 
-                PietProcessor.CountStep(context);
+                PietProcessor.CheckStepLimit(context);
 
                 string? commandName = null;
                 if (blockColor is not (Black or White) && nextColor is not (Black or White))

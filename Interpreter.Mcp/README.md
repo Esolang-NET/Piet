@@ -102,9 +102,11 @@ observes the initial state without executing.
 If the program needs more input than supplied, the status is `waiting_input`
 (with `waitingForInput.kind` of `char` or `int`) and the input step is not
 executed: append input and call again to continue. A number input whose line
-is not yet newline-terminated also waits, unconsumed. Only with
+is not yet newline-terminated also waits, unconsumed; complete that partial
+line by appending the rest of it and a newline. Only with
 `inputClosed: true` do reads past the end push nothing (and an unterminated
-final number line is read as-is), as in `piet_run`.
+final number line is read as-is), as in `piet_run`. Character I/O is
+BMP-only, as in `piet_run`.
 
 The result contains `status` (`paused` when the requested step count was
 reached, `waiting_input`, `completed`, `timeout`, `output_limit`,
@@ -116,15 +118,21 @@ and `error`. `state` is the interpreter state at the last completed step
 boundary — `position`, `dp` (`right`/`down`/`left`/`up`), `cc`
 (`left`/`right`), `blockColor`, `blockSize`, `lastCommand`, `lastStep`
 (command, from/to colors, block size, and positions; the command is `null`
-for a white slide), `stack`, `stackDepth`, and `parentStackDepth` — and is
+for a white slide), `stack`, `stackDepth`, `parentStackDepth`, and
+`stackTruncated` — and is
 `null` for `invalid_request`, `parse_error`, and a `timeout` during parsing.
 Block colors are kebab-case names (`light-red`, `red`, ..., plus `black` and
 `white`) in standard Piet, and `r<R>g<G>b<B>` channel triples (each 0-3,
 plus `black` and `white`) in Piet++. The stack is recursive JSON, bottom
 element first: integers are numbers and Piet++ nested stacks are arrays. At
-most the top 256 elements and 1,024 nodes in total are included;
-`stackDepth` always reports the full depth, and `parentStackDepth` the
-Piet++ navigation depth of the current stack.
+most the top 256 elements and 1,024 nodes in total are included (the node
+budget is allocated from the top of the stack downward, and within a nested
+stack from its top downward), and values nested deeper than 32 levels
+(top-level values are level 1) are cut off, with a nested stack at level 32
+appearing as an empty array — so a deeply nested Piet++ stack cannot exceed
+the JSON depth limit. `stackDepth` always reports the full top-level depth,
+`stackTruncated` whether anything was omitted or cut off, and
+`parentStackDepth` the Piet++ navigation depth of the current stack.
 
 ## See also
 

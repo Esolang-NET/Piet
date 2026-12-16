@@ -1,3 +1,4 @@
+using Esolang.Piet.Processor;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -527,6 +528,7 @@ public class PietMcpToolsTests
         await Assert.That(state.Stack[0].GetInt32()).IsEqualTo(65);
         await Assert.That(state.StackDepth).IsEqualTo(1);
         await Assert.That(state.ParentStackDepth).IsEqualTo(0);
+        await Assert.That(state.StackTruncated).IsFalse();
     }
 
     [Test]
@@ -887,16 +889,19 @@ public class PietMcpToolsTests
         await Assert.That(result.State.Stack.GetArrayLength())
             .IsEqualTo(PietMcpTools.MaxStackElements);
         await Assert.That(result.State.Stack[0].GetInt32()).IsEqualTo(1);
+        await Assert.That(result.State.StackTruncated).IsTrue();
     }
 
     [Test]
     public async Task StepAsync_StackOverNodeCap_StopsSerializing()
     {
-        // push-stack, down, 2000 pushes of 1, up: the root stack holds
-        // one nested stack of 2000 integers, serialized up to the
-        // 1024-node budget (the nested array plus 1023 numbers).
+        // push-stack, down, 1999 pushes of 1 and a push of 2, up: the
+        // root stack holds one nested stack of 2000 integers,
+        // serialized up to the 1024-node budget (the nested array plus
+        // 1023 numbers), keeping the top of the nested stack.
         var steps = new List<(int, int)> { (8, 1), (14, 1) };
-        steps.AddRange(Enumerable.Repeat((4, 1), 2000));
+        steps.AddRange(Enumerable.Repeat((4, 1), 1999));
+        steps.Add((4, 2));
         steps.Add((10, 1));
         var result = await PietMcpTools.StepAsync(
             PietPlusPlusProgram([.. steps]), format: "ascii-piet++",
@@ -907,6 +912,79 @@ public class PietMcpToolsTests
         await Assert.That(result.State.Stack.GetArrayLength()).IsEqualTo(1);
         await Assert.That(result.State.Stack[0].GetArrayLength())
             .IsEqualTo(PietMcpTools.MaxStackNodes - 1);
+        await Assert.That(
+            result.State.Stack[0][PietMcpTools.MaxStackNodes - 2].GetInt32())
+            .IsEqualTo(2);
+        await Assert.That(result.State.StackTruncated).IsTrue();
+    }
+
+    [Test]
+    public async Task StepAsync_PietPlusPlus_DeepNestingCutAtDepthLimit()
+    {
+        // 70 times push-stack/down, then 70 times up: the root stack
+        // holds one stack nested 70 levels deep, beyond the JSON
+        // reader/writer default depth limit of 64. The state must cut
+        // it at 32 levels instead of throwing JsonException, and the
+        // whole result must serialize with default JSON options.
+        var steps = new List<(int, int)>();
+        for (var i = 0; i < 70; i++)
+        {
+            steps.Add((8, 1));
+            steps.Add((14, 1));
+        }
+        for (var i = 0; i < 70; i++)
+            steps.Add((10, 1));
+        // depth, pop: stack-neutral, and keeps the final trap block
+        // from merging with a same-colored block above its second-row
+        // extension (repeated up alternates between two colors).
+        steps.Add((30, 1));
+        steps.Add((12, 1));
+        var result = await PietMcpTools.StepAsync(
+            PietPlusPlusProgram([.. steps]), format: "ascii-piet++",
+            steps: 10_000, timeoutMs: 30_000);
+
+        await Assert.That(result.Status).IsEqualTo("completed");
+        await Assert.That(result.State!.StackDepth).IsEqualTo(1);
+        await Assert.That(result.State.StackTruncated).IsTrue();
+
+        var depth = 0;
+        var level = result.State.Stack;
+        while (level.GetArrayLength() == 1
+            && level[0].ValueKind == JsonValueKind.Array)
+        {
+            depth++;
+            level = level[0];
+        }
+        await Assert.That(depth).IsEqualTo(PietMcpTools.MaxStackDepth);
+        await Assert.That(level.GetArrayLength()).IsEqualTo(0);
+
+        var json = JsonSerializer.Serialize(
+            result, PietMcpJsonContext.Default.PietStepResult);
+        await Assert.That(json).Contains("\"stackTruncated\":true");
+    }
+
+    [Test]
+    public async Task BuildStackJson_DeeplyNestedValueCutAtDepthLimit()
+    {
+        // A directly constructed 200-level nested stack value: writing
+        // and re-parsing it must not hit the JSON depth limit.
+        var value = new PietStackValue([]);
+        for (var i = 0; i < 200; i++)
+            value = new PietStackValue([value]);
+
+        var element = PietMcpTools.BuildStackJson([value]);
+
+        var depth = 0;
+        var level = element;
+        while (level.GetArrayLength() == 1
+            && level[0].ValueKind == JsonValueKind.Array)
+        {
+            depth++;
+            level = level[0];
+        }
+        await Assert.That(depth).IsEqualTo(PietMcpTools.MaxStackDepth);
+        await Assert.That(level.GetArrayLength()).IsEqualTo(0);
+        await Assert.That(JsonSerializer.Serialize(element)).IsNotEmpty();
     }
 
     [Test]
@@ -998,6 +1076,7 @@ public class PietMcpToolsTests
             await Assert.That(stepSchema).Contains("waiting_input");
             await Assert.That(stepSchema).Contains("requestedSteps");
             await Assert.That(stepSchema).Contains("parentStackDepth");
+            await Assert.That(stepSchema).Contains("stackTruncated");
             await Assert.That(stepSchema).Contains("lastStep");
 
             var stepResult = await client.CallToolAsync(

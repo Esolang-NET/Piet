@@ -81,9 +81,28 @@ catch (PietStepLimitException)
 
 Passing `emitStepEvents: true` to `RunAsyncEnumerable` additionally
 yields an `IOEvent.StepEvent` after each executed step (following any
-I/O events that step produced), carrying the number of steps executed
+I/O events that step produced), carrying the number of completed steps
 so far. It is disabled by default so existing event consumers see the
 historical I/O-only stream.
+
+### Step-Boundary State
+
+`PietContext` records the interpreter state at every completed step
+boundary: `LastStep` describes the most recently completed step
+(command name, from/to colors, block size, and positions; the command
+is `null` for white slides), and `CaptureState()` returns a
+`PietStateSnapshot` (position, direction pointer, codel chooser,
+current block color and size, a copy of the stack as recursive
+`PietStackValue`s, and the Piet++ parent-stack depth). Capturing while
+a step is suspended at an I/O event returns the previous boundary, and
+`PietContext.Steps` counts completed steps only, so it always agrees
+with the boundary state. `CaptureState` accepts optional limits —
+top-level element count, total node count (allocated from the top of
+the stack downward), and nesting depth — applied while converting, so
+a huge or deeply nested Piet++ stack need not be copied in full; the
+snapshot's `StackDepth` always reports the full top-level count and
+`StackTruncated` whether anything was omitted or cut off (including a
+self-containing stack cut at the repetition).
 
 ## Current Status
 

@@ -152,6 +152,8 @@ public sealed class PietProcessorStateTests
         state = context.CaptureState();
         await Assert.That(StackInts(state)).IsEquivalentTo((int[])[65]);
         await Assert.That(state.LastStep!.Command).IsEqualTo("push");
+        // The in-progress output step is not counted yet.
+        await Assert.That(context.Steps).IsEqualTo(1);
 
         // Step 2 completes: out-char, stack empty, trapped in the final
         // block (1 codel in row 1 plus 3 in row 2).
@@ -280,6 +282,7 @@ public sealed class PietProcessorStateTests
         await Assert.That(state.CodelChooser).IsEqualTo(0);
         await Assert.That(state.Stack).IsEmpty();
         await Assert.That(state.LastStep).IsNull();
+        await Assert.That(context.Steps).IsEqualTo(0);
 
         input.Write('A');
         await Assert.That(await enumerator.MoveNextAsync()).IsTrue();
@@ -327,6 +330,10 @@ public sealed class PietProcessorStateTests
         await Assert.That(StackInts(state))
             .IsEquivalentTo((int[])[int.MinValue, -1]);
         await Assert.That(state.LastStep!.Command).IsEqualTo("in-number");
+        // The failed divide step is not counted.
+        await Assert.That(context.Steps).IsEqualTo(2);
+        await Assert.That(state.StackDepth).IsEqualTo(2);
+        await Assert.That(state.StackTruncated).IsFalse();
     }
 
     [Test]
@@ -476,6 +483,8 @@ public sealed class PietProcessorStateTests
         await Assert.That(state.Stack[0].Stack!.Count).IsEqualTo(1);
         await Assert.That(state.Stack[0].Stack![0].IsStack).IsTrue();
         await Assert.That(state.Stack[0].Stack![0].Stack).IsEmpty();
+        await Assert.That(state.StackDepth).IsEqualTo(1);
+        await Assert.That(state.StackTruncated).IsTrue();
     }
 
     [Test]
@@ -536,5 +545,168 @@ public sealed class PietProcessorStateTests
         await Assert.That(StackInts(state))
             .IsEquivalentTo((int[])[int.MinValue, -1]);
         await Assert.That(state.LastStep!.Command).IsEqualTo("in-int");
+        await Assert.That(context.Steps).IsEqualTo(2);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task CaptureState_BoundedLimits_StandardPiet(
+        CancellationToken CancellationToken)
+    {
+        // push 65, then trapped after out-char would need a second
+        // step; stop at the step limit with [65] on the stack.
+        var program = RowProgram(
+            (PietColor.LightRed, 65), (PietColor.Red, 1), (PietColor.LightMagenta, 1));
+        var context = new PietContext(program) { MaxSteps = 1 };
+        await Assert.ThrowsAsync<PietStepLimitException>(async () =>
+            await RunToEndAsync(new PietProcessor(context), CancellationToken));
+        await Assert.That(context.Steps).IsEqualTo(1);
+
+        var full = context.CaptureState();
+        await Assert.That(StackInts(full)).IsEquivalentTo((int[])[65]);
+        await Assert.That(full.StackDepth).IsEqualTo(1);
+        await Assert.That(full.StackTruncated).IsFalse();
+
+        foreach (var bounded in new[]
+        {
+            context.CaptureState(maxTopLevelElements: 0),
+            context.CaptureState(maxNodes: 0),
+            context.CaptureState(maxDepth: 0),
+        })
+        {
+            await Assert.That(bounded.Stack).IsEmpty();
+            await Assert.That(bounded.StackDepth).IsEqualTo(1);
+            await Assert.That(bounded.StackTruncated).IsTrue();
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => context.CaptureState(maxTopLevelElements: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => context.CaptureState(maxNodes: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => context.CaptureState(maxDepth: -1));
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task CaptureState_BoundedLimits_PietPlusPlusTopFirst(
+        CancellationToken CancellationToken)
+    {
+        // push-stack, down, push 7, push 8, up, push 9:
+        // stack is [[7, 8], 9].
+        var program = PietPlusPlusProgram(
+            (8, 1), (14, 1), (4, 7), (4, 8), (10, 1), (4, 9));
+        var context = new PietContext(program, LanguageType.PietPlusPlus);
+        await RunToEndAsync(new PietProcessor(context), CancellationToken);
+
+        var full = context.CaptureState();
+        await Assert.That(full.StackDepth).IsEqualTo(2);
+        await Assert.That(full.StackTruncated).IsFalse();
+        await Assert.That(full.Stack[0].Stack!.Count).IsEqualTo(2);
+        await Assert.That(full.Stack[0].Stack![0].IntValue).IsEqualTo(7);
+        await Assert.That(full.Stack[0].Stack![1].IntValue).IsEqualTo(8);
+        await Assert.That(full.Stack[1].IntValue).IsEqualTo(9);
+
+        // Top-level limit keeps the top element.
+        var topOnly = context.CaptureState(maxTopLevelElements: 1);
+        await Assert.That(topOnly.Stack.Count).IsEqualTo(1);
+        await Assert.That(topOnly.Stack[0].IntValue).IsEqualTo(9);
+        await Assert.That(topOnly.StackDepth).IsEqualTo(2);
+        await Assert.That(topOnly.StackTruncated).IsTrue();
+
+        // Node budget is allocated from the top downward, depth-first:
+        // 9 (1 node), the nested stack (1), then its top 8 (1); 7 is
+        // omitted.
+        var budgeted = context.CaptureState(maxNodes: 3);
+        await Assert.That(budgeted.Stack.Count).IsEqualTo(2);
+        await Assert.That(budgeted.Stack[0].Stack!.Count).IsEqualTo(1);
+        await Assert.That(budgeted.Stack[0].Stack![0].IntValue).IsEqualTo(8);
+        await Assert.That(budgeted.Stack[1].IntValue).IsEqualTo(9);
+        await Assert.That(budgeted.StackTruncated).IsTrue();
+
+        // A budget that only covers the top element omits the rest
+        // without scanning it.
+        var topBudget = context.CaptureState(maxNodes: 1);
+        await Assert.That(topBudget.Stack.Count).IsEqualTo(1);
+        await Assert.That(topBudget.Stack[0].IntValue).IsEqualTo(9);
+        await Assert.That(topBudget.StackTruncated).IsTrue();
+
+        // Depth 1 keeps the nested stack as an empty stack.
+        var shallow = context.CaptureState(maxDepth: 1);
+        await Assert.That(shallow.Stack.Count).IsEqualTo(2);
+        await Assert.That(shallow.Stack[0].Stack).IsEmpty();
+        await Assert.That(shallow.Stack[1].IntValue).IsEqualTo(9);
+        await Assert.That(shallow.StackTruncated).IsTrue();
+
+        // Depth 0 copies nothing but still reports the full depth.
+        var none = context.CaptureState(maxDepth: 0);
+        await Assert.That(none.Stack).IsEmpty();
+        await Assert.That(none.StackDepth).IsEqualTo(2);
+        await Assert.That(none.StackTruncated).IsTrue();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task CaptureState_PietPlusPlus_DeepNestingIterativeAndBounded(
+        CancellationToken CancellationToken)
+    {
+        // 100 times push-stack/down, then 100 times up: the root stack
+        // holds one stack nested 100 levels deep. Conversion must not
+        // recurse, and a depth limit cuts it off as an empty stack.
+        var steps = new List<(int, int)>();
+        for (var i = 0; i < 100; i++)
+        {
+            steps.Add((8, 1));
+            steps.Add((14, 1));
+        }
+        for (var i = 0; i < 100; i++)
+            steps.Add((10, 1));
+        // depth, pop: stack-neutral, and keeps the final trap block
+        // from merging with a same-colored block above its second-row
+        // extension (repeated up alternates between two colors).
+        steps.Add((30, 1));
+        steps.Add((12, 1));
+        var context = new PietContext(
+            PietPlusPlusProgram([.. steps]), LanguageType.PietPlusPlus);
+        await RunToEndAsync(new PietProcessor(context), CancellationToken);
+
+        static int NestingDepth(PietStateSnapshot snapshot)
+        {
+            var depth = 0;
+            var level = snapshot.Stack;
+            while (level.Count == 1 && level[0].IsStack)
+            {
+                depth++;
+                level = level[0].Stack!;
+            }
+            return depth;
+        }
+
+        var full = context.CaptureState();
+        await Assert.That(NestingDepth(full)).IsEqualTo(100);
+        await Assert.That(full.StackDepth).IsEqualTo(1);
+        await Assert.That(full.StackTruncated).IsFalse();
+
+        var bounded = context.CaptureState(maxDepth: 32);
+        await Assert.That(NestingDepth(bounded)).IsEqualTo(32);
+        await Assert.That(bounded.StackDepth).IsEqualTo(1);
+        await Assert.That(bounded.StackTruncated).IsTrue();
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task CaptureState_PietPlusPlus_EmptyStackBoundedNotTruncated(
+        CancellationToken CancellationToken)
+    {
+        // push-stack, down: inside an empty nested stack.
+        var program = PietPlusPlusProgram((8, 1), (14, 1));
+        var context = new PietContext(program, LanguageType.PietPlusPlus);
+        await RunToEndAsync(new PietProcessor(context), CancellationToken);
+
+        var state = context.CaptureState(
+            maxTopLevelElements: 0, maxNodes: 0, maxDepth: 0);
+        await Assert.That(state.Stack).IsEmpty();
+        await Assert.That(state.StackDepth).IsEqualTo(0);
+        await Assert.That(state.StackTruncated).IsFalse();
     }
 }

@@ -73,7 +73,7 @@ public sealed partial class PietProcessor : IEventProcessor
                     var wy = ny;
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
-                        CountStep(context);
+                        CheckStepLimit(context);
                         // Sliding through white executes no command; the
                         // step enters the color the slide landed on.
                         stepInfo = new PietStepInfo(
@@ -91,7 +91,7 @@ public sealed partial class PietProcessor : IEventProcessor
                     break;
                 }
 
-                CountStep(context);
+                CheckStepLimit(context);
 
                 string? commandName = null;
                 if (blockColor >= 2 && nextColor >= 2)

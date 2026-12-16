@@ -39,7 +39,7 @@ public sealed record PietRunResult(
     [property: Description("Error or limit detail, or null when status is completed.")]
     string? Error,
     [property: JsonPropertyName("steps")]
-    [property: Description("Number of executed steps. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count. Equals the effective step limit when status is step_limit.")]
+    [property: Description("Number of completed steps. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count, and a step stopped by output_limit, timeout, or runtime_error is not counted. Equals the effective step limit when status is step_limit.")]
     long Steps);
 
 /// <summary>
@@ -98,6 +98,7 @@ public sealed record PietStepLastStep(
 /// <param name="Stack">Current stack as recursive JSON, bottom first.</param>
 /// <param name="StackDepth">Total number of values on the current stack.</param>
 /// <param name="ParentStackDepth">Piet++ parent-stack navigation depth.</param>
+/// <param name="StackTruncated">Whether the stack JSON omits anything.</param>
 public sealed record PietStepState(
     [property: JsonPropertyName("position")]
     [property: Description("Current interpreter position, a codel of the current block.")]
@@ -121,14 +122,17 @@ public sealed record PietStepState(
     [property: Description("The most recently completed step (command, colors, block size, and positions), or null before the first step completes.")]
     PietStepLastStep? LastStep,
     [property: JsonPropertyName("stack")]
-    [property: Description("Current stack, bottom element first, as recursive JSON: an integer value is a number and a Piet++ nested stack is an array of the same form (standard Piet stacks contain numbers only). At most the top 256 elements are included, and serialization stops after 1024 nodes in total (each number and each nested array counts as one node), omitting any further elements; stackDepth always reports the full top-level depth. A Piet++ stack that contains itself is expanded only until the repetition, where the repeated occurrence appears as an empty array.")]
+    [property: Description("Current stack, bottom element first, as recursive JSON: an integer value is a number and a Piet++ nested stack is an array of the same form (standard Piet stacks contain numbers only). At most the top 256 elements are included, serialization stops after 1024 nodes in total (each number and each nested array counts as one node; the budget is allocated from the top element downward, and within a nested stack from its top downward), and values nested deeper than 32 levels (top-level values are level 1) are cut off, with a nested stack at level 32 appearing as an empty array. stackDepth always reports the full top-level depth, and stackTruncated whether anything was omitted or cut off. A Piet++ stack that contains itself is expanded only until the repetition, where the repeated occurrence appears as an empty array.")]
     JsonElement Stack,
     [property: JsonPropertyName("stackDepth")]
     [property: Description("Total number of values on the current stack, including any omitted from the stack array by truncation.")]
     long StackDepth,
     [property: JsonPropertyName("parentStackDepth")]
     [property: Description("Piet++ navigation depth: how many parent stacks enclose the current stack (the stack field shows the current stack only). Always 0 in standard Piet.")]
-    int ParentStackDepth);
+    int ParentStackDepth,
+    [property: JsonPropertyName("stackTruncated")]
+    [property: Description("Whether the stack array omits anything: elements beyond the top 256, nodes beyond the 1024-node budget, contents deeper than 32 nesting levels, or a self-containing Piet++ stack cut at the repetition.")]
+    bool StackTruncated);
 
 /// <summary>
 /// What a <c>piet_step</c> execution is waiting for when its status is
@@ -137,7 +141,7 @@ public sealed record PietStepState(
 /// <param name="Kind">Kind of input awaited: <c>char</c> or <c>int</c>.</param>
 public sealed record PietStepWaitingForInput(
     [property: JsonPropertyName("kind")]
-    [property: Description("Kind of input awaited: char for character input (append at least one character), int for number input (append a newline-terminated integer line).")]
+    [property: Description("Kind of input awaited: char for character input (append at least one character), int for number input (append an integer line terminated by a newline; if a partial line was already supplied without its newline, complete that line by appending the rest of it and a newline, or pass inputClosed to read the partial line as the final line).")]
     string Kind);
 
 /// <summary>
@@ -161,7 +165,7 @@ public sealed record PietStepResult(
     [property: Description("Outcome of the step execution: paused (requested step count reached), waiting_input (input exhausted before the requested step count; append input and call again, or pass inputClosed), completed (program finished), timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field; run outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
     string Status,
     [property: JsonPropertyName("outputText")]
-    [property: Description("Program output from the start up to the stop point. Character output is appended as-is; number output is appended as decimal digits followed by a newline. Output of a step that did not complete (for example the output that hit output_limit) is not included.")]
+    [property: Description("Program output from the start up to the stop point. Character output is appended as-is (BMP only; characters outside the Basic Multilingual Plane do not round-trip); number output is appended as decimal digits followed by a newline. Output of a step that did not complete (for example the output that hit output_limit) is not included.")]
     string OutputText,
     [property: JsonPropertyName("steps")]
     [property: Description("Number of steps actually completed. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count, and a step stopped by waiting_input, output_limit, timeout, or runtime_error is not counted.")]
@@ -244,6 +248,15 @@ public static class PietMcpTools
     /// included in a <c>piet_step</c> state.
     /// </summary>
     public const int MaxStackNodes = 1_024;
+    /// <summary>
+    /// Maximum nesting depth of stack values included in a
+    /// <c>piet_step</c> state (top-level values are depth 1); a nested
+    /// stack at the limit appears as an empty array. This keeps the
+    /// stack JSON far below the default JSON reader/writer depth
+    /// limit of 64, so a deeply nested Piet++ stack cannot make
+    /// building or serializing the result throw.
+    /// </summary>
+    public const int MaxStackDepth = 32;
 
     /// <summary>Format name for ascii-piet text source (standard Piet).</summary>
     public const string AsciiPietFormat = "ascii-piet";
@@ -339,13 +352,15 @@ public static class PietMcpTools
         "in which case reads past the end push nothing as in piet_run; a number input whose line is not yet " +
         "newline-terminated also waits unless inputClosed declares it the final line. " +
         "Output is the full output from the start up to the stop point. " +
+        "Character I/O is BMP-only: characters outside the Basic Multilingual Plane do not round-trip. " +
+        "The state stack is truncated to the top 256 elements, 1024 nodes, and 32 nesting levels, with stackTruncated reporting whether anything was omitted. " +
         "One step is one successful move to the next color block, including white slides; blocked move attempts do not count. " +
         "Execution is bounded by steps, timeoutMs, and maxOutputBytes (server-side caps apply). " +
         "Check the status field of the result for the outcome.")]
     public static async Task<PietStepResult> StepAsync(
         [Description("Piet source code as text, one character per codel, in the format selected by the format parameter. At most 1000000 characters, and the expanded width x height rectangle at most 1000000 codels.")] string source,
         [Description("Source format: \"ascii-piet\" (default, standard Piet) or \"ascii-piet++\" (Piet++ language).")] string? format = null,
-        [Description("Optional input text in full (at most 65536 characters). Pass the whole input on every call; inputConsumed in the result reports how much was read. Character input consumes one character (BMP only); number input consumes one newline-terminated line and parses it as an integer.")] string? input = null,
+        [Description("Optional input text in full (at most 65536 characters). Pass the whole input on every call; inputConsumed in the result reports how much was read. Character input consumes one character (BMP only; non-BMP characters do not round-trip); number input consumes one newline-terminated line and parses it as an integer.")] string? input = null,
         [Description("Total step count to reach from the start. One step is one successful move to the next color block, including white slides. Default 1000, capped at 100000000. Zero observes the initial state.")] long? steps = null,
         [Description("Declare the input complete. When true, reads past the end push nothing and an unterminated final number line is read as-is; when false or omitted, exhausting the input stops with status waiting_input.")] bool? inputClosed = null,
         [Description("Execution timeout in milliseconds, including source parsing. Default 5000, capped at 30000.")] int? timeoutMs = null,
@@ -619,17 +634,29 @@ public static class PietMcpTools
                 .RunAsyncEnumerable(emitStepEvents: true, cancellationToken: token)
                 .ConfigureAwait(false))
             {
+                if (ioEvent is IOEvent.StepEvent stepEvent)
+                {
+                    completedSteps = stepEvent.Steps;
+                    if (completedSteps >= requestedSteps)
+                    {
+                        return Result("paused", output, completedSteps, requestedSteps,
+                            truncated, inputIndex, null,
+                            BuildState(context, pietPlusPlus), null);
+                    }
+                }
+
+                // Timeout / caller cancellation is checked at every
+                // event boundary (after a step event has been counted,
+                // before an I/O event is acted on), so it surfaces as
+                // OperationCanceledException here instead of only
+                // being visible after a graceful End event; the catch
+                // below reports the timeout case with the boundary
+                // state, and an I/O step stopped this way contributes
+                // neither input consumption nor output.
+                token.ThrowIfCancellationRequested();
+
                 switch (ioEvent)
                 {
-                    case IOEvent.StepEvent stepEvent:
-                        completedSteps = stepEvent.Steps;
-                        if (completedSteps >= requestedSteps)
-                        {
-                            return Result("paused", output, completedSteps, requestedSteps,
-                                truncated, inputIndex, null,
-                                BuildState(context, pietPlusPlus), null);
-                        }
-                        break;
                     case IOEvent.InputCharEvent inputChar:
                         if (inputIndex < input.Length)
                             inputChar.Write(input[inputIndex++]);
@@ -698,26 +725,22 @@ public static class PietMcpTools
                 }
             }
 
-            // The processor yields a normal End event even when cancelled, so
-            // distinguish timeout by our own cancellation state, as in
-            // RunCore.
-            if (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                status = "timeout";
-                error = $"Execution timed out after {timeoutMs} ms.";
-            }
-            else if (cancellationToken.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(cancellationToken);
-            }
-            else
-            {
-                status = "completed";
-            }
+            // Cancellation that struck after the program ended but
+            // before this point is reported the same way.
+            token.ThrowIfCancellationRequested();
+            status = "completed";
         }
-        // The processor exits gracefully on cancellation, which is
-        // distinguished after the loop above; the filter keeps the
-        // caller-cancellation throw from becoming a runtime_error.
+        catch (OperationCanceledException)
+            when (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // Timeout struck during execution (surfaced by the
+            // event-boundary check above): report it with the last
+            // completed boundary state. Caller cancellation matches
+            // neither this filter nor the runtime_error one and
+            // propagates.
+            status = "timeout";
+            error = $"Execution timed out after {timeoutMs} ms.";
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             status = "runtime_error";
@@ -785,7 +808,11 @@ public static class PietMcpTools
 
     static PietStepState BuildState(PietContext context, bool pietPlusPlus)
     {
-        var snapshot = context.CaptureState();
+        // Bounded capture: the limits are applied while converting,
+        // so a huge or deeply nested stack is never copied in full
+        // only to be truncated here.
+        var snapshot = context.CaptureState(
+            MaxStackElements, MaxStackNodes, MaxStackDepth);
         return new PietStepState(
             new PietStepPosition(snapshot.X, snapshot.Y),
             DirectionPointerNames[snapshot.DirectionPointer],
@@ -803,42 +830,44 @@ public static class PietMcpTools
                     new PietStepPosition(snapshot.LastStep.FromX, snapshot.LastStep.FromY),
                     new PietStepPosition(snapshot.LastStep.ToX, snapshot.LastStep.ToY)),
             BuildStackJson(snapshot.Stack),
-            snapshot.Stack.Count,
-            snapshot.ParentStackDepth);
+            snapshot.StackDepth,
+            snapshot.ParentStackDepth,
+            snapshot.StackTruncated);
     }
 
     // Builds the recursive stack JSON: integers as numbers, nested
-    // stacks as arrays. Only the top MaxStackElements top-level
-    // elements are kept, and writing stops after MaxStackNodes nodes
-    // in total (see the stack field description).
-    static JsonElement BuildStackJson(IReadOnlyList<PietStackValue> stack)
+    // stacks as arrays. The element/node limits are already applied
+    // by the bounded CaptureState in BuildState; the nesting depth is
+    // capped here as well (a nested stack at MaxStackDepth is written
+    // as an empty array), so the JSON stays far below the default
+    // reader/writer depth limit of 64 and neither parsing it here nor
+    // serializing the result can throw JsonException on a deeply
+    // nested Piet++ stack. Internal so tests can feed it a directly
+    // constructed, deeply nested stack.
+    internal static JsonElement BuildStackJson(IReadOnlyList<PietStackValue> stack)
     {
-        var window = stack.Count > MaxStackElements
-            ? [.. stack.Skip(stack.Count - MaxStackElements)]
-            : stack;
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
-        {
-            var budget = MaxStackNodes;
-            WriteStackArray(writer, window, ref budget);
-        }
+            WriteStackArray(writer, stack, elementDepth: 1);
         using var document = JsonDocument.Parse(stream.ToArray());
         return document.RootElement.Clone();
     }
 
     static void WriteStackArray(
-        Utf8JsonWriter writer, IReadOnlyList<PietStackValue> stack, ref int budget)
+        Utf8JsonWriter writer, IReadOnlyList<PietStackValue> stack, int elementDepth)
     {
         writer.WriteStartArray();
         foreach (var value in stack)
         {
-            if (budget <= 0)
-                break;
-            budget--;
-            if (value.IsStack)
-                WriteStackArray(writer, value.Stack!, ref budget);
-            else
+            if (!value.IsStack)
                 writer.WriteNumberValue(value.IntValue);
+            else if (elementDepth >= MaxStackDepth)
+            {
+                writer.WriteStartArray();
+                writer.WriteEndArray();
+            }
+            else
+                WriteStackArray(writer, value.Stack!, elementDepth + 1);
         }
         writer.WriteEndArray();
     }

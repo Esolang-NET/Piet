@@ -45,14 +45,16 @@ public sealed partial class PietProcessor
     /// </summary>
     public PietContext Context => context;
 
-    // Counts one step (one successful move to the next block) before the
-    // step's command executes, throwing when the limit would be exceeded
-    // so the exceeding step produces no output.
-    internal static void CountStep(PietContext context)
+    // Checks the step limit before a step's command executes, throwing
+    // when the limit would be exceeded so the exceeding step produces
+    // no output. The step itself is counted in PietContext.Steps only
+    // when it completes (PietContext.UpdateBoundary), so a step still
+    // in progress is never counted and Steps always agrees with the
+    // recorded boundary state.
+    internal static void CheckStepLimit(PietContext context)
     {
         if (context.MaxSteps is { } maxSteps && context.Steps >= maxSteps)
             throw new PietStepLimitException(maxSteps);
-        context.Steps++;
     }
 
     // Command names by command index (hue difference * 3 + lightness
