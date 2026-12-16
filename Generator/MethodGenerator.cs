@@ -191,12 +191,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 cancellationToken.ThrowIfCancellationRequested();
                 var (emitted, features_) = Emit(context, source, imagePaths, currentLanguageVersion, projectDir, types, cancellationToken);
                 features |= features_;
-                if (!emitted.HasValue)
-                {
-                    continue;
-                }
-
-                builder.AppendLine(emitted.Value.Source);
+                builder.AppendLine(emitted.Source);
                 emittedCount++;
             }
 
@@ -211,7 +206,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
     static readonly int DefaultCodelSize = 1;
 
-    static (EmittedMethod?, GeneratorFeatures) Emit(
+    static (EmittedMethod, GeneratorFeatures) Emit(
         SourceProductionContext context,
         GeneratorAttributeSyntaxContext source,
         ImmutableArray<AdditionalImageFile> additionalImageFiles,
@@ -221,15 +216,11 @@ public partial class MethodGenerator : IIncrementalGenerator
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (source.TargetSymbol is not IMethodSymbol methodSymbol || source.TargetNode is not MethodDeclarationSyntax methodSyntax)
-        {
-            return (null, GeneratorFeatures.None);
-        }
-
-        if (methodSymbol.ContainingType is null)
-        {
-            return (null, GeneratorFeatures.None);
-        }
+        // The syntax provider only yields method declarations carrying
+        // the attribute, so the target is always a method symbol with a
+        // containing type.
+        var methodSymbol = (IMethodSymbol)source.TargetSymbol;
+        var methodSyntax = (MethodDeclarationSyntax)source.TargetNode;
 
         if (!IsLanguageVersionAtLeastCSharp8(currentLanguageVersion))
         {
@@ -356,23 +347,21 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         if (binding is { IsValid: true, UnhandledParameters.Count: > 0 })
         {
-            foreach (var parameter in binding.UnhandledParameters)
-            {
-                var descriptor = DiagnosticDescriptors.InvalidParameter;
-                var typeDisplayString = parameter.Type.ToDisplayString();
-                context.ReportDiagnostic(Diagnostic.Create(descriptor, parameter.Locations[0], typeDisplayString));
-                return EmitErrorMethod(
-                    methodSymbol,
-                    ns,
-                    typeKeyword,
-                    resolvedImageFile,
-                    projectDirectory,
-                    codelSize,
-                    null,
-                    DiagnosticDescriptors.InvalidParameter.Id,
-                    string.Format(DiagnosticDescriptors.InvalidParameter.MessageFormat.ToString(), typeDisplayString)
-                );
-            }
+            var parameter = binding.UnhandledParameters[0];
+            var descriptor = DiagnosticDescriptors.InvalidParameter;
+            var typeDisplayString = parameter.Type.ToDisplayString();
+            context.ReportDiagnostic(Diagnostic.Create(descriptor, parameter.Locations[0], typeDisplayString));
+            return EmitErrorMethod(
+                methodSymbol,
+                ns,
+                typeKeyword,
+                resolvedImageFile,
+                projectDirectory,
+                codelSize,
+                null,
+                DiagnosticDescriptors.InvalidParameter.Id,
+                string.Format(DiagnosticDescriptors.InvalidParameter.MessageFormat.ToString(), typeDisplayString)
+            );
         }
 
         if (!binding.IsValid)
@@ -380,44 +369,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             var error = binding.Error;
             var location = error.Location ?? methodSyntax.Identifier.GetLocation();
 
-            var (descriptor, messageArgs) = error switch
-            {
-                UnsupportedReturnType e => (DiagnosticDescriptors.InvalidReturnType, new object[] { e.ReturnType.ToDisplayString() }),
-                InvalidParameterModifier e => (DiagnosticDescriptors.InvalidParameter, new object[] { e.Parameter.Name }),
-                DuplicateInput e => (
-                    e.ExistingKind switch
-                    {
-                        MethodInputKind.String when types.IsString(e.Parameter.Type, null) => DiagnosticDescriptors.DuplicateParameter,
-                        MethodInputKind.TextReader when types.IsTextReader(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
-                        MethodInputKind.PipeReader when types.IsPipeReader(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
-                        _ => DiagnosticDescriptors.InvalidParameter
-                    },
-                    e.ExistingKind switch
-                    {
-                        MethodInputKind.String when types.IsString(e.Parameter.Type, null) => [methodSymbol.Name],
-                        MethodInputKind.TextReader when types.IsTextReader(e.Parameter.Type) => [methodSymbol.Name],
-                        MethodInputKind.PipeReader when types.IsPipeReader(e.Parameter.Type) => [methodSymbol.Name],
-                        _ => [e.Parameter.Name]
-                    }
-                ),
-                DuplicateOutput e => (
-                    e.ExistingKind switch
-                    {
-                        MethodOutputKind.TextWriter when types.IsTextWriter(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
-                        MethodOutputKind.PipeWriter when types.IsPipeWriter(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
-                        _ => DiagnosticDescriptors.InvalidParameter
-                    },
-                    e.ExistingKind switch
-                    {
-                        MethodOutputKind.TextWriter when types.IsTextWriter(e.Parameter.Type) => [methodSymbol.Name],
-                        MethodOutputKind.PipeWriter when types.IsPipeWriter(e.Parameter.Type) => [methodSymbol.Name],
-                        _ => [e.Parameter.Name]
-                    }
-                ),
-                DuplicateCancellationToken or DuplicateLogger => (DiagnosticDescriptors.DuplicateParameter, new object[] { methodSymbol.Name }),
-                ReturnOutputConflict => (DiagnosticDescriptors.ReturnOutputConflict, new object[] { methodSymbol.Name }),
-                _ => (DiagnosticDescriptors.InvalidParameter, new object[] { methodSymbol.Name })
-            };
+            var (descriptor, messageArgs) = BindingErrorDiagnostic(error, types, methodSymbol.Name);
 
             context.ReportDiagnostic(Diagnostic.Create(descriptor, location, messageArgs));
             return EmitErrorMethod(
@@ -596,6 +548,63 @@ public partial class MethodGenerator : IIncrementalGenerator
         return GeneratorFeatures.Sync;
     }
 
+    // Maps a binding error to its diagnostic. The default result covers
+    // any BindingError subtype without a specific diagnostic below.
+    static (DiagnosticDescriptor Descriptor, object[] MessageArgs) BindingErrorDiagnostic(
+        BindingError error, KnownTypes types, string methodName)
+    {
+        (DiagnosticDescriptor Descriptor, object[] MessageArgs) result =
+            (DiagnosticDescriptors.InvalidParameter, new object[] { methodName });
+        switch (error)
+        {
+            case UnsupportedReturnType e:
+                result = (DiagnosticDescriptors.InvalidReturnType, new object[] { e.ReturnType.ToDisplayString() });
+                break;
+            case InvalidParameterModifier e:
+                result = (DiagnosticDescriptors.InvalidParameter, new object[] { e.Parameter.Name });
+                break;
+            case DuplicateInput e:
+                result = (
+                    e.ExistingKind switch
+                    {
+                        MethodInputKind.String when types.IsString(e.Parameter.Type, null) => DiagnosticDescriptors.DuplicateParameter,
+                        MethodInputKind.TextReader when types.IsTextReader(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
+                        MethodInputKind.PipeReader when types.IsPipeReader(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
+                        _ => DiagnosticDescriptors.InvalidParameter
+                    },
+                    e.ExistingKind switch
+                    {
+                        MethodInputKind.String when types.IsString(e.Parameter.Type, null) => [methodName],
+                        MethodInputKind.TextReader when types.IsTextReader(e.Parameter.Type) => [methodName],
+                        MethodInputKind.PipeReader when types.IsPipeReader(e.Parameter.Type) => [methodName],
+                        _ => [e.Parameter.Name]
+                    });
+                break;
+            case DuplicateOutput e:
+                result = (
+                    e.ExistingKind switch
+                    {
+                        MethodOutputKind.TextWriter when types.IsTextWriter(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
+                        MethodOutputKind.PipeWriter when types.IsPipeWriter(e.Parameter.Type) => DiagnosticDescriptors.DuplicateParameter,
+                        _ => DiagnosticDescriptors.InvalidParameter
+                    },
+                    e.ExistingKind switch
+                    {
+                        MethodOutputKind.TextWriter when types.IsTextWriter(e.Parameter.Type) => [methodName],
+                        MethodOutputKind.PipeWriter when types.IsPipeWriter(e.Parameter.Type) => [methodName],
+                        _ => [e.Parameter.Name]
+                    });
+                break;
+            case DuplicateCancellationToken or DuplicateLogger:
+                result = (DiagnosticDescriptors.DuplicateParameter, new object[] { methodName });
+                break;
+            case ReturnOutputConflict:
+                result = (DiagnosticDescriptors.ReturnOutputConflict, new object[] { methodName });
+                break;
+        }
+        return result;
+    }
+
     static void EmitBody(
             StringBuilder builder,
             MethodSignatureBinding binding,
@@ -768,19 +777,36 @@ public partial class MethodGenerator : IIncrementalGenerator
                 builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
-                    var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    while (true)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-                        return null;
+                        var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                        var __buffer = __result.Buffer;
+                        if (__result.IsCanceled)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            return null;
+                        }
+                        if (__buffer.IsEmpty)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            if (__result.IsCompleted)
+                                return null;
+                            continue;
+                        }
+
+                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
+                        if (__newline is null && !__result.IsCompleted)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            continue;
+                        }
+
+                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
+                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
+                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __text = __text.Trim();
+                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
-
-                    var __text = System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__buffer));
-                    {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-
-                    __text = __text.Trim();
-                    return int.TryParse(__text, out var __n) ? __n : (int?)null;
                 }
 
                 int? __pietReadChar()
@@ -810,19 +836,36 @@ public partial class MethodGenerator : IIncrementalGenerator
                 builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    while (true)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-                        return null;
+                        var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                        var __buffer = __result.Buffer;
+                        if (__result.IsCanceled)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            return null;
+                        }
+                        if (__buffer.IsEmpty)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            if (__result.IsCompleted)
+                                return null;
+                            continue;
+                        }
+
+                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
+                        if (__newline is null && !__result.IsCompleted)
+                        {
+                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            continue;
+                        }
+
+                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
+                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
+                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __text = __text.Trim();
+                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
-
-                    var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__buffer));
-                    {{binding.InputExpression}}.AdvanceTo(__buffer.End);
-
-                    __text = __text.Trim();
-                    return int.TryParse(__text, out var __n) ? __n : (int?)null;
                 }
 
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
@@ -897,6 +940,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadChar,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     );
                     return 0;
@@ -935,6 +979,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                 }
@@ -953,6 +998,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                     return 0;
@@ -972,6 +1018,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                 }
@@ -990,6 +1037,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
                     return 0;
@@ -1010,6 +1058,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadChar,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     );
                     var __pietString = global::System.Text.Encoding.UTF8.GetString(
@@ -1040,6 +1089,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
 
@@ -1071,6 +1121,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                         __pietReadCharAsync,
                         __pietWriteByte,
                         {{logParameter}}
+                        index: 0,
                         {{ctParameter}}
                     ).ConfigureAwait(false);
 
@@ -1100,6 +1151,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                     __pietReadNumber,
                     __pietReadChar,
                     {{logParameter}}
+                    index: 0,
                     {{ctParameter}}))
                 {
                     yield return __pietByte;
@@ -1119,6 +1171,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                     __pietReadNumberAsync,
                     __pietReadCharAsync,
                     {{logParameter}}
+                    index: 0,
                     {{ctParameter}}))
                 {
                     yield return __pietByte;
@@ -1166,7 +1219,6 @@ public partial class MethodGenerator : IIncrementalGenerator
     {
         Accessibility.Public => "public",
         Accessibility.Internal => "internal",
-        Accessibility.Private => "private",
         Accessibility.Protected => "protected",
         Accessibility.ProtectedAndInternal => "private protected",
         Accessibility.ProtectedOrInternal => "protected internal",
@@ -1248,12 +1300,7 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
 
         var inputParameter = methodSymbol.Parameters.FirstOrDefault(p => string.Equals(p.Name, binding.InputExpression, StringComparison.Ordinal));
-        if (inputParameter is null)
-        {
-            return binding.InputExpression;
-        }
-
-        return ShouldFallbackForStringInput(inputParameter, types)
+        return inputParameter is not null && ShouldFallbackForStringInput(inputParameter, types)
             ? binding.InputExpression + " ?? string.Empty"
             : binding.InputExpression;
     }
@@ -1282,25 +1329,13 @@ public partial class MethodGenerator : IIncrementalGenerator
         return $"{paramsPrefix}{modifier}{typeName} {parameter.Name}";
     }
 
+    // Default means the latest supported version; Latest, Preview and
+    // LatestMajor all sort above every numbered version.
     static bool IsLanguageVersionAtLeastCSharp8(LanguageVersion languageVersion)
-        => languageVersion switch
-        {
-            LanguageVersion.Default => true,
-            LanguageVersion.Latest => true,
-            LanguageVersion.Preview => true,
-            LanguageVersion.LatestMajor => true,
-            _ => languageVersion >= LanguageVersion.CSharp8,
-        };
+        => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp8;
 
     static bool IsLanguageVersionAtLeastCSharp11(LanguageVersion languageVersion)
-        => languageVersion switch
-        {
-            LanguageVersion.Default => true,
-            LanguageVersion.Latest => true,
-            LanguageVersion.Preview => true,
-            LanguageVersion.LatestMajor => true,
-            _ => languageVersion >= LanguageVersion.CSharp11,
-        };
+        => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp11;
 
     static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles)
     {
@@ -1318,8 +1353,6 @@ public partial class MethodGenerator : IIncrementalGenerator
             var isBase64 = false;
             var codelSize = 1;
             string? ext = null;
-            if (headers.Length <= 0)
-                return null;
             var contentType = headers[0].Trim().ToLowerInvariant();
             if (contentType is "text/plain" or "text/ap")
                 ext = ".txt";
@@ -1380,12 +1413,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 return additionalImageFile;
             }
 
-            var normalizedAdditionalFileName = NormalizePath(GetFileName(normalizedAdditionalPath));
-            if (string.Equals(normalizedAdditionalFileName, normalizedImagePath, StringComparison.OrdinalIgnoreCase))
-            {
-                return additionalImageFile;
-            }
-
             if (!string.IsNullOrEmpty(additionalImageFile.TransformedOriginalPath) && additionalImageFile is { TransformedOriginalPath: { } transformedImagePath }
                 && IsMatchingPath(normalizedImagePath, transformedImagePath))
             {
@@ -1399,10 +1426,6 @@ public partial class MethodGenerator : IIncrementalGenerator
     static bool TryGetCodelSize(string text, out int codelSize)
     {
         codelSize = 0;
-        if (text is null)
-        {
-            return false;
-        }
 
         const string prefix = "// PIET_CODEL_SIZE=";
         var firstLine = GetSecondLine(text);
@@ -1515,13 +1538,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return true;
         }
 
-        if (normalizedCandidatePath.EndsWith("/" + normalizedExpectedPath, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var candidateFileName = NormalizePath(GetFileName(normalizedCandidatePath));
-        return string.Equals(candidateFileName, normalizedExpectedPath, StringComparison.OrdinalIgnoreCase);
+        return normalizedCandidatePath.EndsWith("/" + normalizedExpectedPath, StringComparison.OrdinalIgnoreCase);
     }
 
     static string GetFileName(string path)
@@ -1604,7 +1621,7 @@ public partial class MethodGenerator : IIncrementalGenerator
     /// <summary>
     /// Scans all adjacent codel pairs in a Piet++ image and detects whether it may produce output
     /// (cmd 22=OutInt, 26=OutChar) or require input (cmd 18=InChar, 29=InInt).
-    /// cmd = DG*16 + DR*4 + DB, where DR=(R2-R1+4)%4, DG=(G2-G1+2)%2, DB=(B2-B1+4)%4.
+    /// cmd = DG*16 + DR*4 + DB, where DR=(R2-R1+4)%4, DG=(G2-G1+4)%2, DB=(B2-B1+4)%4.
     /// Black=0, White=63.
     /// </summary>
     static (bool mightUseOutput, bool mightUseInput) ScanPietPlusPlusIoCommands(byte[] codels, int width, int height)
@@ -1624,7 +1641,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 {
                     if (nc == 0 || nc == 63 || nc == c) return;
                     var dr = (((nc >> 4) & 3) - ((c >> 4) & 3) + 4) % 4;
-                    var dg = (((nc >> 2) & 3) - ((c >> 2) & 3) + 2) % 2;
+                    var dg = (((nc >> 2) & 3) - ((c >> 2) & 3) + 4) % 2;
                     var db = ((nc & 3) - (c & 3) + 4) % 4;
                     var cmd = dg * 16 + dr * 4 + db;
                     if (cmd is 18 or 29) mightUseInput = true;

@@ -302,28 +302,6 @@ partial class MethodGenerator
                 }
                 
                 public static void Execute(
-                    byte[] codels, 
-                    int width,
-                    int height,
-                    Func<int?> readNumber,
-                    Func<int?> readChar,
-                    Action<byte> writeOutput,
-                    {{withLoggingParameter}}
-                    CancellationToken cancellationToken = default)
-                    => ExecuteCore(
-                        codels,
-                        width,
-                        height,
-                        readNumber,
-                        readChar,
-                        writeOutput,
-                        ref DpInit,
-                        ref CcInit,
-                        index: 0,
-                        {{useLoggingParameter}}
-                        cancellationToken: cancellationToken);
-
-                public static void Execute(
                     byte[] codels,
                     int width,
                     int height,
@@ -349,8 +327,6 @@ partial class MethodGenerator
                         {{useLoggingParameter}}
                         cancellationToken: cancellationToken);
                 }
-                private static int DpInit = 0;
-                private static int CcInit = 0;
         """);
 
         if ((features & (GeneratorFeatures.Async | GeneratorFeatures.AsyncEnumerable)) > 0)
@@ -462,24 +438,6 @@ partial class MethodGenerator
                     Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readCharAsync,
                     Action<byte> writeOutput,
                     {{withLoggingParameter}}
-                    CancellationToken cancellationToken = default)
-                    => ExecuteAsync(
-                        codels,
-                        width,
-                        height,
-                        readNumberAsync,
-                        readCharAsync,
-                        writeOutput,
-                        {{useLoggingParameter}}
-                        index: 0, 
-                        cancellationToken: cancellationToken);
-
-                public static global::System.Threading.Tasks.Task ExecuteAsync(
-                    byte[] codels, int width, int height,
-                    Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readNumberAsync,
-                    Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readCharAsync,
-                    Action<byte> writeOutput,
-                    {{withLoggingParameter}}
                     int index = 0,
                     CancellationToken cancellationToken = default)
                     => ExecuteCoreAsync(
@@ -496,29 +454,6 @@ partial class MethodGenerator
 
         if ((features & (GeneratorFeatures.Sync | GeneratorFeatures.Enumerable)) != 0)
             builder.AppendLine($$"""
-                internal static void ExecuteCore(
-                    byte[] codels,
-                    int width,
-                    int height,
-                    Func<int?> readNumber,
-                    Func<int?> readChar,
-                    Action<byte> writeOutput,
-                    ref int dp,
-                    ref int cc,
-                    {{withLoggingParameter}}
-                    CancellationToken cancellationToken = default)
-                    => ExecuteCore(
-                        codels,
-                        width,
-                        height,
-                        readNumber,
-                        readChar,
-                        writeOutput,
-                        ref dp,
-                        ref cc,
-                        {{useLoggingParameter}}
-                        cancellationToken: cancellationToken);
-
                 [EditorBrowsable(EditorBrowsableState.Never)]
                 internal static void ExecuteCore(
                     byte[] codels,
@@ -765,27 +700,18 @@ partial class MethodGenerator
                                 int hDiff = ((s_hue[nextColor] - s_hue[blockColor]) % 6 + 6) % 6;
                                 int lDiff = ((s_light[nextColor] - s_light[blockColor]) % 3 + 3) % 3;
 
-                                switch (hDiff * 3 + lDiff)
-                                {
-                                    case 16:
-                                        if (stack.Count >= 1)
-                                            yield return (byte)Pop(stack);
-                                        yield break;
+                                // At most one output byte per command; buffer it so the
+                                // yield happens outside ExecuteCmd.
+                                var buffer = new List<byte>();
+                                ExecuteCmd(
+                                    hDiff, lDiff, blockCells.Count,
+                                    stack, ref dp, ref cc,
+                                    readNumber, readChar, buffer.Add,
+                                    {{useLoggingParameter}}
+                                    index: index);
 
-                                    case 17:
-                                        if (stack.Count >= 1)
-                                            yield return (byte)Pop(stack);
-                                        yield break;
-
-                                    default:
-                                        ExecuteCmd(
-                                            hDiff, lDiff, blockCells.Count,
-                                            stack, ref dp, ref cc,
-                                            readNumber, readChar, _ => { }, 
-                                            {{useLoggingParameter}} 
-                                            index: index);
-                                        yield break;
-                                }
+                                foreach (var b in buffer)
+                                    yield return b;
                             }
 
                             cx = nx;
@@ -870,6 +796,8 @@ partial class MethodGenerator
                                 int hDiff = ((s_hue[nextColor] - s_hue[blockColor]) % 6 + 6) % 6;
                                 int lDiff = ((s_light[nextColor] - s_light[blockColor]) % 3 + 3) % 3;
 
+                                // At most one output byte per command; buffer it so the
+                                // yield happens outside ExecuteCmd.
                                 var buffer = new List<byte>();
                                 (dp, cc) = await ExecuteCmdAsync(
                                     hDiff, lDiff, blockCells.Count,
@@ -949,6 +877,12 @@ partial class MethodGenerator
         var needsAsyncEnumerable = (ppFeatures & GeneratorFeatures.AsyncEnumerablePlusPlus) != 0;
 
         var fileOrInternal = IsLanguageVersionAtLeastCSharp11(languageVersion) ? "file" : "internal";
+        // Piet++ runtime entrypoints accept (and ignore) the same
+        // logger/index arguments as the Piet runtime so generated
+        // call sites have one shape for both languages.
+        var withLoggingParameter = (features & GeneratorFeatures.UseLogging) != 0
+            ? "global::Microsoft.Extensions.Logging.ILogger? logger = null,"
+            : string.Empty;
         builder.AppendLine($$"""
 
         namespace Esolang.Piet.__Generated
@@ -977,7 +911,7 @@ partial class MethodGenerator
                 private static int ComputeCmd(byte c1, byte c2)
                 {
                     int dr = (((c2 >> 4) & 3) - ((c1 >> 4) & 3) + 4) % 4;
-                    int dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 2) % 2;
+                    int dg = (((c2 >> 2) & 3) - ((c1 >> 2) & 3) + 4) % 2;
                     int db = ((c2 & 3) - (c1 & 3) + 4) % 4;
                     return dg * 16 + dr * 4 + db;
                 }
@@ -1085,7 +1019,7 @@ partial class MethodGenerator
         """);
 
         if (needsSync)
-            builder.AppendLine("""
+            builder.AppendLine($$"""
                 private static void ExecuteCore(
                     byte[] codels, int width, int height,
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
@@ -1237,22 +1171,19 @@ partial class MethodGenerator
                 public static void Execute(
                     byte[] codels, int width, int height,
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
-                    CancellationToken cancellationToken = default)
-                    => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput, cancellationToken);
-
-                public static void Execute(
-                    byte[] codels, int width, int height,
-                    Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
+                    {{withLoggingParameter}}
                     int index = 0, CancellationToken cancellationToken = default)
                     => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput, cancellationToken);
 
         """);
 
         if (needsEnumerable)
-            builder.AppendLine("""
+            builder.AppendLine($$"""
                 public static IEnumerable<byte> ExecuteEnumerable(
                     byte[] codels, int width, int height,
                     Func<int?> readNumber, Func<int?> readChar,
+                    {{withLoggingParameter}}
+                    int index = 0,
                     CancellationToken cancellationToken = default)
                 {
                     var bytes = new List<byte>();
@@ -1264,12 +1195,14 @@ partial class MethodGenerator
         """);
 
         if (needsAsync)
-            builder.AppendLine("""
+            builder.AppendLine($$"""
                 public static async global::System.Threading.Tasks.ValueTask ExecuteAsync(
                     byte[] codels, int width, int height,
                     Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readNumberAsync,
                     Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readCharAsync,
                     Action<byte> writeOutput,
+                    {{withLoggingParameter}}
+                    int index = 0,
                     CancellationToken cancellationToken = default)
                 {
                     int dp = 0, cc = 0, cx = 0, cy = 0;
@@ -1415,11 +1348,13 @@ partial class MethodGenerator
         """);
 
         if (needsAsyncEnumerable)
-            builder.AppendLine("""
+            builder.AppendLine($$"""
                 public static async IAsyncEnumerable<byte> ExecuteAsyncEnumerable(
                     byte[] codels, int width, int height,
                     Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readNumberAsync,
                     Func<CancellationToken, global::System.Threading.Tasks.ValueTask<int?>> readCharAsync,
+                    {{withLoggingParameter}}
+                    int index = 0,
                     [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
                 {
                     await global::System.Threading.Tasks.Task.Yield();

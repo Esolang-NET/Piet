@@ -1,4 +1,26 @@
 <Project>
+  <!-- Deterministic source paths for non-Debug builds. This lives in
+       Directory.Build.targets (not .props) because $(Configuration)
+       is only resolved by then: implicit Debug builds evaluate
+       .props with an empty Configuration, which made PathMap
+       rewrite PDB source paths and silently broke coverage
+       collection; implicit Release pack/publish has the same
+       empty-Configuration evaluation in .props. -->
+  <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
+    <!-- Replaces timestamps and related metadata with deterministic values. -->
+    <Deterministic>true</Deterministic>
+
+    <!-- There is no direct "make path relative" switch; instead map repository paths to a fixed virtual root. -->
+    <DeterministicSourceRoot>/_/</DeterministicSourceRoot>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))</RepoRoot>
+
+    <!-- Path remapping configuration used for deterministic source paths. -->
+    <PathMap>$(RepoRoot)=$(DeterministicSourceRoot)</PathMap>
+
+    <!-- Optional: embed source information for SourceLink/PDB. -->
+    <EnableSourceLink>true</EnableSourceLink>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Update="Basic.Reference.Assemblies.Net110" Version="1.8.15" />
     <PackageReference Update="Basic.Reference.Assemblies.Net100" Version="1.8.15" />

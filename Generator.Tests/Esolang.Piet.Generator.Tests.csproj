@@ -22,4 +22,11 @@
     <ProjectReference Include="..\Generator\Esolang.Piet.Generator.csproj" />
   </ItemGroup>
 
+  <!-- Generated-code coverage probe: net11.0 only, matching the CI
+       coverage job. The probe assembly contains the emitted runtime
+       compiled with a PDB so the collector can measure it. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <ProjectReference Include="..\Generator.CoverageProbe\Esolang.Piet.Generator.CoverageProbe.csproj" />
+  </ItemGroup>
+
 </Project>

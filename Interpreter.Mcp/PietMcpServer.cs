@@ -4,6 +4,7 @@ using Esolang.Processor;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -161,20 +162,27 @@ public static class PietMcpTools
     static PietRunResult Invalid(string error)
         => new("invalid_request", string.Empty, false, error, 0);
 
-    static async Task<PietRunResult> RunCore(
+    // Internal so tests can pass a pre-cancelled timeout token and
+    // exercise the parse-timeout path deterministically instead of
+    // racing a 1 ms budget against the parser.
+    internal static async Task<PietRunResult> RunCore(
         string source,
         bool pietPlusPlus,
         string input,
         long maxSteps,
         int timeoutMs,
         int maxOutputBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken? timeoutTokenOverride = null)
     {
         // Start the timeout budget before parsing so parse time counts
         // against timeoutMs. The parsers check the token per character;
         // the dimension cap bounds the uninterruptible padding step.
-        using var timeoutSource = new CancellationTokenSource(timeoutMs);
-        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+        using var timeoutSource = timeoutTokenOverride is null
+            ? new CancellationTokenSource(timeoutMs)
+            : null;
+        var timeoutToken = timeoutTokenOverride ?? timeoutSource!.Token;
+        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutToken);
         var token = linkedSource.Token;
 
         PietProgram program;
@@ -188,15 +196,12 @@ public static class PietMcpTools
                 ? AsciiPietPlusPlusParser.Parse(bytes, codelSize: 1, token)
                 : AsciiPietParser.Parse(bytes, codelSize: 1, token);
         }
-        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return new PietRunResult("timeout", string.Empty, false,
                 $"Execution timed out after {timeoutMs} ms.", 0);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
+        // Caller cancellation matches neither filter and propagates.
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
         {
             return new PietRunResult("parse_error", string.Empty, false, ex.Message, 0);
@@ -249,7 +254,7 @@ public static class PietMcpTools
 
             // The processor yields a normal End event even when cancelled, so
             // distinguish timeout by our own cancellation state.
-            if (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            if (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 status = "timeout";
                 error = $"Execution timed out after {timeoutMs} ms.";
@@ -263,21 +268,15 @@ public static class PietMcpTools
                 status = "completed";
             }
         }
-        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            status = "timeout";
-            error = $"Execution timed out after {timeoutMs} ms.";
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (PietStepLimitException)
         {
             status = "step_limit";
             error = $"Step limit of {maxSteps} reached.";
         }
-        catch (Exception ex)
+        // The processor exits gracefully on cancellation, which is
+        // distinguished after the loop above; the filter keeps the
+        // caller-cancellation throw from becoming a runtime_error.
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             status = "runtime_error";
             error = ex.Message;
@@ -400,6 +399,11 @@ public static class PietMcpServer
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Process exit code.</returns>
+    // Stdio entry point: binds the server to this process's stdin/stdout,
+    // so it cannot run in-process without hijacking the test runner's
+    // stdio. The server loop itself is covered through the internal
+    // RunAsync(ITransport, ...) overload over pipe transports.
+    [ExcludeFromCodeCoverage]
     public static async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var options = CreateOptions();
@@ -439,15 +443,25 @@ public static class PietMcpServer
     internal static async Task<int> RunAsync(ITransport transport, McpServerOptions options, CancellationToken cancellationToken = default)
     {
         await using var server = McpServer.Create(transport, options, loggerFactory: null, serviceProvider: null);
+        await RunQuietlyAsync(server, cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
+
+    // Defensive: McpServer.RunAsync currently completes gracefully on
+    // cancellation, so the catch is unreachable through the SDK today.
+    // It stays so a future SDK that propagates cancellation still exits
+    // quietly on Ctrl+C / host shutdown instead of dumping a stack trace.
+    [ExcludeFromCodeCoverage]
+    static async Task RunQuietlyAsync(McpServer server, CancellationToken cancellationToken)
+    {
         try
         {
             await server.RunAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Ctrl+C / host shutdown: exit quietly instead of dumping a stack trace.
+            // Ctrl+C / host shutdown: exit quietly.
         }
-        return 0;
     }
 
     static string ServerVersion
