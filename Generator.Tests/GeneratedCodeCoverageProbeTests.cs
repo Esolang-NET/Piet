@@ -212,6 +212,14 @@ public sealed class GeneratedCodeCoverageProbeTests
             .Throws<InvalidOperationException>();
         await Assert.That(() => PietPlusPlusProbe.RunInputWithoutInterface())
             .Throws<InvalidOperationException>();
+        await Assert.That(async () => await PietPlusPlusProbe.RunInputWithoutInterfaceAsync())
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => PietProbe.RunOutputWithoutInterface())
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => PietPlusPlusProbe.RunOutputWithoutInterface())
+            .Throws<InvalidOperationException>();
+        await Assert.That(PietProbe.RunWhiteSlideBlocked()).IsEqualTo("");
+        await Assert.That(PietPlusPlusProbe.RunWhiteSlideBlocked()).IsEqualTo("");
     }
 
     [Test]
@@ -258,6 +266,83 @@ public sealed class GeneratedCodeCoverageProbeTests
         await emptyAsyncPipe.Writer.CompleteAsync();
         await Assert.That(await PietProbe.RunWithPipeReaderAsync(emptyAsyncPipe.Reader, cancellationToken))
             .IsEqualTo("");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietProbe_PipeReaderCanceledEmptyAndPartialSync(CancellationToken cancellationToken)
+    {
+        // A canceled pending read returns no number; the buffered
+        // bytes remain for the following char read ('1' = 49, dup/out).
+        var canceledPipe = new Pipe();
+        await canceledPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), cancellationToken);
+        await canceledPipe.Writer.CompleteAsync();
+        canceledPipe.Reader.CancelPendingRead();
+        await Assert.That(PietProbe.RunWithPipeReader(canceledPipe.Reader)).IsEqualTo("1");
+
+        var canceledTwoNumbersPipe = new Pipe();
+        await canceledTwoNumbersPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\n32\n"), cancellationToken);
+        await canceledTwoNumbersPipe.Writer.CompleteAsync();
+        canceledTwoNumbersPipe.Reader.CancelPendingRead();
+        await Assert.That(PietProbe.RunTwoNumbers(canceledTwoNumbersPipe.Reader)).IsEqualTo("\n");
+
+        // Empty but not completed: the sync reader waits for data.
+        var emptyPipe = new Pipe();
+        var emptyRun = Task.Run(() => PietProbe.RunTwoNumbers(emptyPipe.Reader), cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await Assert.That(emptyRun.IsCompleted).IsFalse();
+        await emptyPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\n32\n"), cancellationToken);
+        await emptyPipe.Writer.CompleteAsync();
+        await Assert.That(await emptyRun).IsEqualTo("*");
+
+        // Partial line without newline: the sync reader waits for the
+        // rest of the line instead of consuming it early.
+        var partialPipe = new Pipe();
+        await partialPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10"), cancellationToken);
+        var partialRun = Task.Run(() => PietProbe.RunTwoNumbers(partialPipe.Reader), cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await Assert.That(partialRun.IsCompleted).IsFalse();
+        await partialPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("\n32\n"), cancellationToken);
+        await partialPipe.Writer.CompleteAsync();
+        await Assert.That(await partialRun).IsEqualTo("*");
+
+        // Async: canceled pending read, then empty-but-open pipe.
+        var canceledAsyncPipe = new Pipe();
+        await canceledAsyncPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), cancellationToken);
+        await canceledAsyncPipe.Writer.CompleteAsync();
+        canceledAsyncPipe.Reader.CancelPendingRead();
+        await Assert.That(await PietProbe.RunWithPipeReaderAsync(canceledAsyncPipe.Reader, cancellationToken))
+            .IsEqualTo("1");
+
+        var emptyAsyncPipe = new Pipe();
+        var emptyAsyncRun = PietProbe.RunWithPipeReaderAsync(emptyAsyncPipe.Reader, cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await Assert.That(emptyAsyncRun.IsCompleted).IsFalse();
+        await emptyAsyncPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), cancellationToken);
+        await emptyAsyncPipe.Writer.CompleteAsync();
+        await Assert.That(await emptyAsyncRun).IsEqualTo("K");
+
+        // Sync RunWithPipeReader: empty flush first, then a partial
+        // line, then the rest. The reader must wait through both.
+        var syncWaitPipe = new Pipe();
+        var syncWaitRun = Task.Run(() => PietProbe.RunWithPipeReader(syncWaitPipe.Reader), cancellationToken);
+        await syncWaitPipe.Writer.FlushAsync(cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await syncWaitPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10"), cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await Assert.That(syncWaitRun.IsCompleted).IsFalse();
+        await syncWaitPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("\nA"), cancellationToken);
+        await syncWaitPipe.Writer.CompleteAsync();
+        await Assert.That(await syncWaitRun).IsEqualTo("K");
+
+        // Async empty flush before data arrives.
+        var asyncFlushPipe = new Pipe();
+        var asyncFlushRun = PietProbe.RunWithPipeReaderAsync(asyncFlushPipe.Reader, cancellationToken);
+        await asyncFlushPipe.Writer.FlushAsync(cancellationToken);
+        await Task.Delay(50, cancellationToken);
+        await asyncFlushPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), cancellationToken);
+        await asyncFlushPipe.Writer.CompleteAsync();
+        await Assert.That(await asyncFlushRun).IsEqualTo("K");
     }
 
     [Test]

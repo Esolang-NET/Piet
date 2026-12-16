@@ -270,7 +270,7 @@ jobs:
       # ratchet floor (94.78% when this gate was introduced).
       # The generator coverage probe assembly is measured separately:
       # it contains the emitted runtime, so its generated sources get
-      # their own ratchet floor (92.27% when introduced) instead of
+      # their own ratchet floor (98.10% after dead-code reduction) instead of
       # being excluded like other generated code.
       - name: Test with coverage
         shell: bash
@@ -299,8 +299,8 @@ jobs:
             --min-line 100 \
             --min-branch 94 \
             --generated-assembly Esolang.Piet.Generator.CoverageProbe \
-            --min-generated-line 92 \
-            --min-generated-lines 1900 \
+            --min-generated-line 97 \
+            --min-generated-lines 1700 \
             --require-assembly Esolang.Piet.Parser \
             --require-assembly Esolang.Piet.Processor \
             --require-assembly Esolang.Piet.Generator \
