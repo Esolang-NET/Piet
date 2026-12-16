@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Changed
+
+- `Esolang.Piet.Generator`: generated code no longer contains dead IO delegates. The IO scan now checks every ordered pair of adjacent codels (all four directions) and distinguishes in-number, in-char, and output commands, so a delegate for a command kind that can never execute is omitted entirely; a required-but-missing IO interface now passes a shared runtime throw helper instead of a per-method throw delegate. Unreachable runtime lines (Piet `case 0`, the `FindEdge` default throw, the white-slide visited set, and the discarded retry update after a failed white slide) were removed, and `#if` branches in the generated input/output adapters were simplified. Generated behavior is unchanged, except that passing `null` as the string input of a program that never reads input no longer throws `ArgumentNullException` from an unused `StringReader`. Note that PT0007/PT0008 may now be reported for programs where an IO command is encoded by a reverse-direction adjacency even if execution never reaches it, because the scan is a sound over-approximation.
+
 ### Fixed
 
 - `Esolang.Piet.Generator`: generated enumerable execution no longer terminates after the first output command; output bytes are yielded and execution continues.

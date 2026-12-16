@@ -2119,7 +2119,7 @@ public class MethodGeneratorTests
             await Assert.That(runResult.GeneratedTrees)
                 .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("public async partial global::System.Threading.Tasks.ValueTask<string> Run()"));
             await Assert.That(runResult.GeneratedTrees)
-                .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("return __pietString;"));
+                .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("return string.Empty;"));
         }
         catch (Exception e) when (e is AssertionException or TargetInvocationException)
         {
@@ -2162,9 +2162,12 @@ public class MethodGeneratorTests
             await Assert.That(generatedText)
                 .Contains("public async partial global::System.Collections.Generic.IAsyncEnumerable<byte> Run([global::System.Runtime.CompilerServices.EnumeratorCancellation] global::System.Threading.CancellationToken ct)")
                 .Because("Expected async modifier in generated code.");
+            // The single-codel program can never output, so the
+            // generated iterator drains the runtime and yields nothing
+            // instead of emitting a dead yield return.
             await Assert.That(generatedText)
-                .Contains("yield return __pietByte;")
-                .Because("Expected yield return byte path was not found.");
+                .Contains("yield break;")
+                .Because("Expected yield break path was not found.");
 
         }
         catch (Exception e) when (e is AssertionException or TargetInvocationException)
@@ -3006,7 +3009,7 @@ public partial class Sample
         await Assert.That(generatorDiagnostics).Contains(static x => x.Id == "PT0007");
 
         await Assert.That(runResult.GeneratedTrees)
-            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("throw new global::System.InvalidOperationException(\"PT0007"))
+            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("ThrowRequiredOutput"))
             .Because("Expected throw for PT0007 was not generated.");
     }
 
@@ -3037,7 +3040,7 @@ public partial class Sample
         await Assert.That(generatorDiagnostics).Contains(static x => x.Id == "PT0008");
 
         await Assert.That(runResult.GeneratedTrees)
-            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("throw new global::System.InvalidOperationException(\"PT0008"))
+            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("ThrowRequiredInput"))
             .Because("Expected throw for PT0008 was not generated.");
     }
 
@@ -3949,5 +3952,106 @@ public partial class Sample
         await Assert.That(diagnostics)
             .DoesNotContain(static x => x.Id is "PT0007" or "PT0008");
         await Assert.That(generated).Contains("PietPlusPlusRuntime");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_InCharOnlyProgram_OmitsReadNumberDelegates(CancellationToken CancellationToken)
+    {
+        // LightRed -> LightMagenta is cmd 15 (in char) only, so every
+        // input shape must emit its char reader and omit the number
+        // reader entirely (dead generated code).
+        var inCharPng = BuildStoredRgbPng(2, 1, [0x00, 0xFF, 0xC0, 0xC0, 0xFF, 0xC0, 0xFF]);
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("in-char.png")]
+                public partial System.Threading.Tasks.Task<string> RunStringAsync(string input);
+
+                [Esolang.Piet.GeneratePietMethod("in-char.png")]
+                public partial void RunTextReader(System.IO.TextReader input);
+
+                [Esolang.Piet.GeneratePietMethod("in-char.png")]
+                public partial System.Threading.Tasks.Task RunTextReaderAsync(System.IO.TextReader input);
+
+                [Esolang.Piet.GeneratePietMethod("in-char.png")]
+                public partial void RunPipeReader(System.IO.Pipelines.PipeReader input);
+
+                [Esolang.Piet.GeneratePietMethod("in-char.png")]
+                public partial System.Threading.Tasks.Task RunPipeReaderAsync(System.IO.Pipelines.PipeReader input);
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/in-char.png.piet.txt",
+                MakeTransformedText("in-char.png", inCharPng)),
+            CancellationToken: CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatedText = string.Join("\n", runResult.GeneratedTrees
+            .Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("__pietReadChar()");
+        await Assert.That(generatedText).Contains("__pietReadCharAsync(");
+        await Assert.That(generatedText).DoesNotContain("__pietReadNumber");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_InNumberOnlyAndLeftwardInChar_OmitUnusedDelegates(CancellationToken CancellationToken)
+    {
+        // TwoPixelInputPng is in-number only: the char reader is omitted.
+        const string inNumberSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("input.png")]
+                public partial void Run(string input);
+            }
+            """;
+        var driver = RunGeneratorsAndUpdateCompilation(
+            inNumberSource,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/input.png.piet.txt",
+                MakeTransformedText("input.png", TwoPixelInputPng)),
+            CancellationToken: CancellationToken);
+        var generatedText = string.Join("\n", driver.GetRunResult().GeneratedTrees
+            .Select(tree => tree.GetText(CancellationToken).ToString()));
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("__pietReadNumber()");
+        await Assert.That(generatedText).DoesNotContain("__pietReadChar");
+
+        // LightMagenta -> LightRed encodes in-char only in the
+        // leftward direction (LightRed -> LightMagenta); the scan
+        // must still see it, and the number reader is omitted.
+        var leftwardInCharPng = BuildStoredRgbPng(2, 1, [0x00, 0xFF, 0xC0, 0xFF, 0xFF, 0xC0, 0xC0]);
+        const string leftwardSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("leftward.png")]
+                public partial void Run(string input);
+            }
+            """;
+        driver = RunGeneratorsAndUpdateCompilation(
+            leftwardSource,
+            out outputCompilation,
+            out diagnostics,
+            new TestAdditionalText("obj/leftward.png.piet.txt",
+                MakeTransformedText("leftward.png", leftwardInCharPng)),
+            CancellationToken: CancellationToken);
+        generatedText = string.Join("\n", driver.GetRunResult().GeneratedTrees
+            .Select(tree => tree.GetText(CancellationToken).ToString()));
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("__pietReadChar()");
+        await Assert.That(generatedText).DoesNotContain("__pietReadNumber");
     }
 }

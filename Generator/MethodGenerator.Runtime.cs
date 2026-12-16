@@ -173,11 +173,9 @@ partial class MethodGenerator
                             case 2:
                                 better = bx < bestX || (bx == bestX && (cc == 0 ? by > bestY : by < bestY));
                                 break;
-                            case 3:
+                            default: // dp == 3; dp is always in 0..3
                                 better = by < bestY || (by == bestY && (cc == 0 ? bx < bestX : bx > bestX));
                                 break;
-                            default:
-                                throw new InvalidOperationException("Unexpected DP value");
                         }
                         if (better) { bestX = bx; bestY = by; }
                     }
@@ -191,11 +189,9 @@ partial class MethodGenerator
                     byte[] codels, int width, int height,
                     ref int x, ref int y, int dp)
                 {
-                    var visited = new HashSet<int>();
                     while (true)
                     {
                         int idx = y * width + x;
-                        if (!visited.Add(idx)) return false;
                         if (codels[idx] != 1) return true;
                         int nx = x + DpDx(dp);
                         int ny = y + DpDy(dp);
@@ -206,6 +202,24 @@ partial class MethodGenerator
                         y = ny;
                     }
                 }
+        """);
+        // Shared throw helpers for a required-but-missing IO interface;
+        // generated methods pass these instead of emitting a per-method
+        // throw delegate for each input/output kind.
+        if ((features & (GeneratorFeatures.Sync | GeneratorFeatures.Enumerable)) > 0)
+            builder.AppendLine("""
+                internal static int? ThrowRequiredInput()
+                    => throw new InvalidOperationException("PT0008: Required input interface not provided");
+        """);
+        if ((features & (GeneratorFeatures.Async | GeneratorFeatures.AsyncEnumerable)) > 0)
+            builder.AppendLine("""
+                internal static global::System.Threading.Tasks.ValueTask<int?> ThrowRequiredInputAsync(CancellationToken cancellationToken)
+                    => throw new InvalidOperationException("PT0008: Required input interface not provided");
+        """);
+        if ((features & (GeneratorFeatures.Sync | GeneratorFeatures.Async)) > 0)
+            builder.AppendLine("""
+                internal static void ThrowRequiredOutput(byte b)
+                    => throw new InvalidOperationException("PT0007: Required output interface not provided");
         """);
         if ((features & (GeneratorFeatures.Sync | GeneratorFeatures.Enumerable)) > 0)
             builder.AppendLine($$"""
@@ -221,7 +235,6 @@ partial class MethodGenerator
                     {{callLogExecuting("hDiff * 3 + lDiff", "blockSize", "index")}}
                     switch (hDiff * 3 + lDiff)
                     {
-                        case 0: break;
                         case 1: stack.Add(blockSize); break;
                         case 2:
                             if (stack.Count >= 1) stack.RemoveAt(stack.Count - 1);
@@ -345,7 +358,6 @@ partial class MethodGenerator
                     {{callLogExecuting("hDiff * 3 + lDiff", "blockSize", "index")}}
                     switch (hDiff * 3 + lDiff)
                     {
-                        case 0: break;
                         case 1: stack.Add(blockSize); break;
                         case 2:
                             if (stack.Count >= 1) stack.RemoveAt(stack.Count - 1);
@@ -507,10 +519,6 @@ partial class MethodGenerator
                                     cy = wy;
                                     moved = true;
                                 }
-                                else
-                                {
-                                    ApplyRetry(attempt, ref dp, ref cc);
-                                }
                                 break;
                             }
 
@@ -598,10 +606,6 @@ partial class MethodGenerator
                                     cy = wy;
                                     moved = true;
                                 }
-                                else
-                                {
-                                    ApplyRetry(attempt, ref dp, ref cc);
-                                }
                                 break;
                             }
 
@@ -687,10 +691,6 @@ partial class MethodGenerator
                                     cx = wx;
                                     cy = wy;
                                     moved = true;
-                                }
-                                else
-                                {
-                                    ApplyRetry(attempt, ref dp, ref cc);
                                 }
                                 break;
                             }
@@ -783,10 +783,6 @@ partial class MethodGenerator
                                     cx = wx;
                                     cy = wy;
                                     moved = true;
-                                }
-                                else
-                                {
-                                    ApplyRetry(attempt, ref dp, ref cc);
                                 }
                                 break;
                             }
@@ -985,8 +981,7 @@ partial class MethodGenerator
                             case 0: better = bx > bestX || (bx == bestX && (cc == 0 ? by < bestY : by > bestY)); break;
                             case 1: better = by > bestY || (by == bestY && (cc == 0 ? bx > bestX : bx < bestX)); break;
                             case 2: better = bx < bestX || (bx == bestX && (cc == 0 ? by > bestY : by < bestY)); break;
-                            case 3: better = by < bestY || (by == bestY && (cc == 0 ? bx < bestX : bx > bestX)); break;
-                            default: throw new InvalidOperationException("Unexpected DP value");
+                            default: better = by < bestY || (by == bestY && (cc == 0 ? bx < bestX : bx > bestX)); break; // dp == 3; dp is always in 0..3
                         }
                         if (better) { bestX = bx; bestY = by; }
                     }
@@ -1000,11 +995,9 @@ partial class MethodGenerator
                     byte[] codels, int width, int height,
                     ref int x, ref int y, int dp)
                 {
-                    var visited = new HashSet<int>();
                     while (true)
                     {
                         int idx = y * width + x;
-                        if (!visited.Add(idx)) return false;
                         if (codels[idx] != White) return true;
                         int nx = x + DpDx(dp);
                         int ny = y + DpDy(dp);
@@ -1016,6 +1009,22 @@ partial class MethodGenerator
                     }
                 }
 
+        """);
+
+        if (needsSync)
+            builder.AppendLine("""
+                internal static int? ThrowRequiredInput()
+                    => throw new InvalidOperationException("PT0008: Required input interface not provided");
+        """);
+        if (needsAsync)
+            builder.AppendLine("""
+                internal static global::System.Threading.Tasks.ValueTask<int?> ThrowRequiredInputAsync(CancellationToken cancellationToken)
+                    => throw new InvalidOperationException("PT0008: Required input interface not provided");
+        """);
+        if ((ppFeatures & (GeneratorFeatures.SyncPlusPlus | GeneratorFeatures.AsyncPlusPlus)) > 0)
+            builder.AppendLine("""
+                internal static void ThrowRequiredOutput(byte b)
+                    => throw new InvalidOperationException("PT0007: Required output interface not provided");
         """);
 
         if (needsSync)
@@ -1054,8 +1063,6 @@ partial class MethodGenerator
                                 int wx = nx, wy = ny;
                                 if (SlideWhite(codels, width, height, ref wx, ref wy, dp))
                                     { cx = wx; cy = wy; moved = true; }
-                                else
-                                    ApplyRetry(attempt, ref dp, ref cc);
                                 break;
                             }
 
@@ -1234,8 +1241,6 @@ partial class MethodGenerator
                                 int wx = nx, wy = ny;
                                 if (SlideWhite(codels, width, height, ref wx, ref wy, dp))
                                     { cx = wx; cy = wy; moved = true; }
-                                else
-                                    ApplyRetry(attempt, ref dp, ref cc);
                                 break;
                             }
 
@@ -1388,8 +1393,6 @@ partial class MethodGenerator
                                 int wx = nx, wy = ny;
                                 if (SlideWhite(codels, width, height, ref wx, ref wy, dp))
                                     { cx = wx; cy = wy; moved = true; }
-                                else
-                                    ApplyRetry(attempt, ref dp, ref cc);
                                 break;
                             }
 

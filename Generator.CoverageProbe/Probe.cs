@@ -103,10 +103,18 @@ public static partial class PietProbe
     public static partial IAsyncEnumerable<byte> RunWhiteSlideAsyncEnumerable(CancellationToken cancellationToken = default);
 
     [GeneratePietMethod(ProgramB)]
-    public static partial string RunInputWithoutInterface();
+    public static partial void RunInputWithoutInterface();
 
     [GeneratePietMethod(ProgramB)]
-    public static partial Task<string> RunInputWithoutInterfaceAsync(CancellationToken cancellationToken = default);
+    public static partial Task RunInputWithoutInterfaceAsync(CancellationToken cancellationToken = default);
+
+    [GeneratePietMethod(ProgramA)]
+    public static partial void RunOutputWithoutInterface();
+
+    // LightRed, White, Black: the white slide runs into black and
+    // execution ends without output.
+    [GeneratePietMethod("data:text/ascii-piet;base64,dD9A")]
+    public static partial string RunWhiteSlideBlocked();
 
     [GeneratePietMethod(ProgramB)]
     public static partial Task<string> RunWithPipeReaderAsync(PipeReader input, CancellationToken cancellationToken = default);
@@ -168,5 +176,16 @@ public static partial class PietPlusPlusProbe
     public static partial IAsyncEnumerable<byte> RunWhiteSlideAsyncEnumerable(CancellationToken cancellationToken = default);
 
     [GeneratePietMethod(ProgramB, language: LanguageType.PietPlusPlus)]
-    public static partial string RunInputWithoutInterface();
+    public static partial void RunInputWithoutInterface();
+
+    [GeneratePietMethod(ProgramB, language: LanguageType.PietPlusPlus)]
+    public static partial Task RunInputWithoutInterfaceAsync(CancellationToken cancellationToken = default);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial void RunOutputWithoutInterface();
+
+    // Color, White, Black: the white slide runs into black and
+    // execution ends without output.
+    [GeneratePietMethod("data:text/ascii-piet++;base64,a34g", language: LanguageType.PietPlusPlus)]
+    public static partial string RunWhiteSlideBlocked();
 }
