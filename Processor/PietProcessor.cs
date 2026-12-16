@@ -55,6 +55,16 @@ public sealed partial class PietProcessor
         context.Steps++;
     }
 
+    // Command names by command index (hue difference * 3 + lightness
+    // difference), as reported in PietStepInfo.Command.
+    internal static readonly string[] CommandNames =
+    [
+        "noop", "push", "pop", "add", "subtract", "multiply",
+        "divide", "mod", "not", "greater", "pointer", "switch",
+        "duplicate", "roll", "in-number", "in-char", "out-number",
+        "out-char",
+    ];
+
     static readonly int[] HueTable =
     [
         -1, -1,
@@ -116,31 +126,24 @@ public sealed partial class PietProcessor
                 }
                 break;
             case 6:
-                if (stack.Count >= 2)
+                if (stack.Count >= 2 && stack[^1] != 0)
                 {
-                    var a = Pop(stack);
-                    var b = Pop(stack);
-                    if (a != 0)
-                        stack.Add(b / a);
-                    else
-                    {
-                        stack.Add(b);
-                        stack.Add(a);
-                    }
+                    // Compute before mutating: int.MinValue / -1 throws,
+                    // and the stack must stay at the step boundary.
+                    var result = stack[^2] / stack[^1];
+                    Pop(stack);
+                    Pop(stack);
+                    stack.Add(result);
                 }
                 break;
             case 7:
-                if (stack.Count >= 2)
+                if (stack.Count >= 2 && stack[^1] != 0)
                 {
-                    var a = Pop(stack);
-                    var b = Pop(stack);
-                    if (a != 0)
-                        stack.Add((b % a + a) % a);
-                    else
-                    {
-                        stack.Add(b);
-                        stack.Add(a);
-                    }
+                    var a = stack[^1];
+                    var result = (stack[^2] % a + a) % a;
+                    Pop(stack);
+                    Pop(stack);
+                    stack.Add(result);
                 }
                 break;
             case 8:
@@ -169,7 +172,7 @@ public sealed partial class PietProcessor
                 if (stack.Count >= 1)
                 {
                     var a = Pop(stack);
-                    if (Math.Abs(a) % 2 == 1)
+                    if (a % 2 != 0)
                         cc ^= 1;
                 }
                 break;

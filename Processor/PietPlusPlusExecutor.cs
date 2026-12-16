@@ -25,6 +25,18 @@ static class PietPlusPlusExecutor
     const byte Black = 0;
     const byte White = 63;
 
+    // Command names by command number, as reported in
+    // PietStepInfo.Command.
+    static readonly string[] CommandNames =
+    [
+        "noop", "duplicate", "push-down", "add", "push", "roll",
+        "pull-up", "subtract", "push-stack", "roll-context", "up",
+        "multiply", "pop", "push-up", "down", "divide", "mod",
+        "equal", "in-char", "read", "negate", "lesser", "out-int",
+        "write", "not", "size", "out-char", "pointer", "greater",
+        "in-int", "depth", "switch",
+    ];
+
     // cmd = DG*16 + DR*4 + DB
     // DR = (R2-R1+4)%4, DG = (G2-G1+4)%2, DB = (B2-B1+4)%4
     // where R=(c>>4)&3, G=(c>>2)&3, B=c&3
@@ -81,7 +93,7 @@ static class PietPlusPlusExecutor
         bool emitStepEvents,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        context.Steps = 0;
+        context.ResetRunState();
         await Task.Yield();
 
         var program = context.Program;
@@ -101,6 +113,7 @@ static class PietPlusPlusExecutor
             var blockColor = (byte)program[cx, cy];
             var blockCells = PietProcessor.FloodFill(program.Codels, width, height, cx, cy);
             var moved = false;
+            PietStepInfo? stepInfo = null;
 
             for (var attempt = 0; attempt < 8; attempt++)
             {
@@ -123,6 +136,11 @@ static class PietPlusPlusExecutor
                     if (SlideWhite(program.Codels, width, height, ref wx, ref wy, dp))
                     {
                         PietProcessor.CountStep(context);
+                        // Sliding through white executes no command; the
+                        // step enters the color the slide landed on.
+                        stepInfo = new PietStepInfo(
+                            null, (PietColor)blockColor, program[wx, wy],
+                            blockCells.Count, cx, cy, wx, wy);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -136,9 +154,11 @@ static class PietPlusPlusExecutor
 
                 PietProcessor.CountStep(context);
 
+                string? commandName = null;
                 if (blockColor is not (Black or White) && nextColor is not (Black or White))
                 {
                     var cmd = ComputeCmd(blockColor, nextColor);
+                    commandName = CommandNames[cmd];
                     switch (cmd)
                     {
                         case 0: // Noop
@@ -228,31 +248,25 @@ static class PietPlusPlusExecutor
                             }
                             break;
                         case 15: // Divide
-                            if (currentStack.Count >= 2)
+                            if (currentStack.Count >= 2 && currentStack[^1].IntVal != 0)
                             {
-                                var a = Pop(currentStack);
-                                var b = Pop(currentStack);
-                                if (a.IntVal != 0)
-                                    currentStack.Add(PietPlusPlusValue.FromInt(b.IntVal / a.IntVal));
-                                else
-                                {
-                                    currentStack.Add(b);
-                                    currentStack.Add(a);
-                                }
+                                // Compute before mutating: int.MinValue / -1
+                                // throws, and the stack must stay at the
+                                // step boundary.
+                                var result = currentStack[^2].IntVal / currentStack[^1].IntVal;
+                                Pop(currentStack);
+                                Pop(currentStack);
+                                currentStack.Add(PietPlusPlusValue.FromInt(result));
                             }
                             break;
                         case 16: // Mod
-                            if (currentStack.Count >= 2)
+                            if (currentStack.Count >= 2 && currentStack[^1].IntVal != 0)
                             {
-                                var a = Pop(currentStack);
-                                var b = Pop(currentStack);
-                                if (a.IntVal != 0)
-                                    currentStack.Add(PietPlusPlusValue.FromInt((b.IntVal % a.IntVal + a.IntVal) % a.IntVal));
-                                else
-                                {
-                                    currentStack.Add(b);
-                                    currentStack.Add(a);
-                                }
+                                var a = currentStack[^1].IntVal;
+                                var result = (currentStack[^2].IntVal % a + a) % a;
+                                Pop(currentStack);
+                                Pop(currentStack);
+                                currentStack.Add(PietPlusPlusValue.FromInt(result));
                             }
                             break;
                         case 17: // Equal
@@ -292,8 +306,9 @@ static class PietPlusPlusExecutor
                         case 22: // OutInt
                             if (currentStack.Count >= 1)
                             {
-                                var val = Pop(currentStack);
+                                var val = currentStack[^1];
                                 yield return OutputInt(val.IntVal);
+                                Pop(currentStack);
                             }
                             break;
                         case 23: // Write (bitmap write - no-op)
@@ -312,8 +327,9 @@ static class PietPlusPlusExecutor
                         case 26: // OutChar
                             if (currentStack.Count >= 1)
                             {
-                                var val = Pop(currentStack);
+                                var val = currentStack[^1];
                                 yield return OutputChar((char)val.IntVal);
+                                Pop(currentStack);
                             }
                             break;
                         case 27: // Pointer: rotate DP
@@ -347,13 +363,16 @@ static class PietPlusPlusExecutor
                             if (currentStack.Count >= 1)
                             {
                                 var a = Pop(currentStack);
-                                if (Math.Abs(a.IntVal) % 2 == 1)
+                                if (a.IntVal % 2 != 0)
                                     cc ^= 1;
                             }
                             break;
                     }
                 }
 
+                stepInfo = new PietStepInfo(
+                    commandName, (PietColor)blockColor, (PietColor)nextColor,
+                    blockCells.Count, cx, cy, nx, ny);
                 cx = nx;
                 cy = ny;
                 moved = true;
@@ -361,10 +380,17 @@ static class PietPlusPlusExecutor
             }
 
             if (!moved)
+            {
+                // Trapped: record the final direction pointer / codel
+                // chooser after the blocked-move retries.
+                context.UpdateTrapped(dp, cc);
                 break;
+            }
 
             // The step (including any I/O events it produced above) is
-            // complete; mark its boundary when opted in.
+            // complete; record its boundary before marking it.
+            context.UpdateBoundary(
+                cx, cy, dp, cc, currentStack, parentStacks.Count, stepInfo!);
             if (emitStepEvents)
                 yield return Step(context.Steps);
         }
