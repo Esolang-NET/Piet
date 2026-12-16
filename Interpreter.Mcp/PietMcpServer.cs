@@ -162,20 +162,27 @@ public static class PietMcpTools
     static PietRunResult Invalid(string error)
         => new("invalid_request", string.Empty, false, error, 0);
 
-    static async Task<PietRunResult> RunCore(
+    // Internal so tests can pass a pre-cancelled timeout token and
+    // exercise the parse-timeout path deterministically instead of
+    // racing a 1 ms budget against the parser.
+    internal static async Task<PietRunResult> RunCore(
         string source,
         bool pietPlusPlus,
         string input,
         long maxSteps,
         int timeoutMs,
         int maxOutputBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken? timeoutTokenOverride = null)
     {
         // Start the timeout budget before parsing so parse time counts
         // against timeoutMs. The parsers check the token per character;
         // the dimension cap bounds the uninterruptible padding step.
-        using var timeoutSource = new CancellationTokenSource(timeoutMs);
-        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+        using var timeoutSource = timeoutTokenOverride is null
+            ? new CancellationTokenSource(timeoutMs)
+            : null;
+        var timeoutToken = timeoutTokenOverride ?? timeoutSource!.Token;
+        using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutToken);
         var token = linkedSource.Token;
 
         PietProgram program;
@@ -189,7 +196,7 @@ public static class PietMcpTools
                 ? AsciiPietPlusPlusParser.Parse(bytes, codelSize: 1, token)
                 : AsciiPietParser.Parse(bytes, codelSize: 1, token);
         }
-        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return new PietRunResult("timeout", string.Empty, false,
                 $"Execution timed out after {timeoutMs} ms.", 0);
@@ -247,7 +254,7 @@ public static class PietMcpTools
 
             // The processor yields a normal End event even when cancelled, so
             // distinguish timeout by our own cancellation state.
-            if (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            if (timeoutToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 status = "timeout";
                 error = $"Execution timed out after {timeoutMs} ms.";

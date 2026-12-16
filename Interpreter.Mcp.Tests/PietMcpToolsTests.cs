@@ -395,12 +395,22 @@ public class PietMcpToolsTests
     }
 
     [Test]
-    public async Task RunAsync_TimeoutDuringParse_ReportsTimeout()
+    public async Task RunCore_TimeoutDuringParse_ReportsTimeout()
     {
-        // A maximum-size single-row source cannot finish parsing within
-        // 1 ms; the timeout budget starts before parsing.
-        var result = await PietMcpTools.RunAsync(
-            new string('l', PietMcpTools.MaxSourceLength), timeoutMs: 1);
+        // Deterministic: a pre-cancelled timeout token makes the
+        // parser throw on its first token check, without racing a
+        // short wall-clock budget against parse speed (which used to
+        // flake between the parse-timeout and execution-timeout
+        // paths and intermittently leave the parse catch uncovered).
+        // The source is unparseable, so a parser that stopped
+        // checking the token would report parse_error, not timeout.
+        var result = await PietMcpTools.RunCore(
+            "!", pietPlusPlus: false, input: string.Empty,
+            maxSteps: PietMcpTools.DefaultMaxSteps,
+            timeoutMs: PietMcpTools.DefaultTimeoutMs,
+            maxOutputBytes: PietMcpTools.DefaultMaxOutputBytes,
+            cancellationToken: CancellationToken.None,
+            timeoutTokenOverride: new CancellationToken(canceled: true));
 
         await Assert.That(result.Status).IsEqualTo("timeout");
         await Assert.That(result.Steps).IsEqualTo(0);
