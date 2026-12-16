@@ -97,6 +97,109 @@ public class MethodGeneratorTests
             throw;
         }
     }
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GeneratedDeclarations_CarryGeneratedCodeAttribute(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void RunSync();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            CancellationToken: CancellationToken);
+        try
+        {
+            await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+
+            // The version must track the generator assembly's
+            // informational version, not a hardcoded copy.
+            var version = typeof(MethodGenerator).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+                .InformationalVersion.Split('+')[0];
+            var marker = $"[global::System.CodeDom.Compiler.GeneratedCode(\"{MethodGenerator.GeneratorToolName}\", \"{version}\")]";
+
+            var generatedSources = driver.GetRunResult().Results
+                .SelectMany(static r => r.GeneratedSources)
+                .Select(static s => s.SourceText.ToString())
+                .ToArray();
+
+            // Generated method, Piet runtime, LanguageType enum, and
+            // the two attribute classes all carry the attribute, so
+            // coverage tools can include or exclude generated code
+            // per declaration.
+            var occurrenceCount = generatedSources.Sum(
+                text => text.Split([marker], StringSplitOptions.None).Length - 1);
+            await Assert.That(version).IsNotEmpty();
+            await Assert.That(occurrenceCount).IsGreaterThanOrEqualTo(5);
+            await Assert.That(generatedSources.Any(
+                static text => text.Contains("class GeneratePietMethodAttribute"))).IsTrue();
+        }
+        catch (Exception e) when (e is AssertionException or InvalidOperationException)
+        {
+            LogDiagnostics(diagnostics);
+            throw;
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_DefiningDeclarationAlreadyHasGeneratedCode_DoesNotDuplicate(CancellationToken CancellationToken)
+    {
+        // GeneratedCodeAttribute is not AllowMultiple and partial
+        // declaration attributes merge, so emitting a second one on
+        // the generated implementation would be CS0579.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [System.CodeDom.Compiler.GeneratedCode("OtherTool", "1.0")]
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void RunSync();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            CancellationToken: CancellationToken);
+        try
+        {
+            await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+
+            var generatedSource = driver.GetRunResult().Results
+                .SelectMany(static r => r.GeneratedSources)
+                .Single(static s => s.HintName == MethodGenerator.GeneratePietRuntimeFileName)
+                .SourceText
+                .ToString();
+            // Exactly one occurrence: the Piet runtime type. The
+            // generated method must not add a second attribute next
+            // to the consumer's own.
+            var marker = $"GeneratedCode(\"{MethodGenerator.GeneratorToolName}\", \"";
+            var occurrenceCount = generatedSource.Split([marker], StringSplitOptions.None).Length - 1;
+            await Assert.That(occurrenceCount).IsEqualTo(1);
+        }
+        catch (Exception e) when (e is AssertionException or InvalidOperationException)
+        {
+            LogDiagnostics(diagnostics);
+            throw;
+        }
+    }
+
     // Transition produces hDiff=5,lDiff=1 → cmd 16 (out number). Used to test PT0007.
     static readonly byte[] TwoPixelOutputPng =
     [

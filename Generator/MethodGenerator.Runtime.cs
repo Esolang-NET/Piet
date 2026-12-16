@@ -65,6 +65,7 @@ partial class MethodGenerator
         namespace Esolang.Piet.__Generated
         {
             [EditorBrowsable(EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
             {{fileOrInternal}} static class PietRuntime
             {
                 private static readonly int[] s_hue = new int[]
@@ -831,6 +832,7 @@ partial class MethodGenerator
             builder.AppendLine($$"""
             
             [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
             {{fileOrInternal}} static class LoggerUtilities
             {
                 private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, int, int, int, global::System.Exception?> ExecutingCommand =
@@ -884,6 +886,7 @@ partial class MethodGenerator
         namespace Esolang.Piet.__Generated
         {
             [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
             {{fileOrInternal}} readonly struct PietPlusPlusValue
             {
                 readonly int _intVal;
@@ -898,6 +901,7 @@ partial class MethodGenerator
             }
 
             [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
             {{fileOrInternal}} static class PietPlusPlusRuntime
             {
                 private const byte Black = 0;
