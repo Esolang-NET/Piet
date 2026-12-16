@@ -61,6 +61,10 @@ def main():
                         help="minimum generated-source line count for "
                              "--generated-assembly; guards against a "
                              "runtime silently disappearing from the probe")
+    parser.add_argument("--summary-markdown", metavar="PATH",
+                        help="also write a Markdown coverage table to PATH "
+                             "(for $GITHUB_STEP_SUMMARY / PR comments); "
+                             "written even when a threshold fails")
     args = parser.parse_args()
     if bool(args.generated_assembly) != (args.min_generated_line > 0):
         parser.error("--generated-assembly and --min-generated-line "
@@ -177,6 +181,7 @@ def main():
     print(f"TOTAL: line {total[0]}/{total[1]} = {line_pct:.2f}%  "
           f"branch {total[2]}/{total[3]} = {branch_pct:.2f}%")
 
+    generated_stats = []  # (assembly, covered, total)
     failed = False
     for assembly in args.require_assembly:
         if assembly not in per_assembly:
@@ -217,6 +222,7 @@ def main():
             in generated_lines.items() if name == assembly and hits == 0)
         print(f"uncovered generated {assembly}: {uncovered_generated}")
         covered = sum(1 for hits in stats if hits > 0)
+        generated_stats.append((assembly, covered, len(stats)))
         generated_pct = 100.0 * covered / len(stats)
         print(f"{assembly} (generated): line {covered}/{len(stats)} = "
               f"{generated_pct:.2f}%")
@@ -232,6 +238,46 @@ def main():
         print(f"error: branch coverage {branch_pct:.2f}% is below {args.min_branch}%",
               file=sys.stderr)
         failed = True
+    if args.summary_markdown:
+        def cell(text):
+            return str(text).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+        rows = []
+        for assembly, stats in sorted(per_assembly.items()):
+            a_line = 100.0 * stats[0] / stats[1]
+            a_branch = 100.0 * stats[2] / stats[3] if stats[3] else 100.0
+            rows.append(
+                f"| {cell(assembly)} | {stats[0]}/{stats[1]} ({a_line:.2f}%) "
+                f"| {stats[2]}/{stats[3]} ({a_branch:.2f}%) |")
+        rows.append(
+            f"| **TOTAL (product)** | **{total[0]}/{total[1]} "
+            f"({line_pct:.2f}%)** | **{total[2]}/{total[3]} "
+            f"({branch_pct:.2f}%)** |")
+        for assembly, covered, count in generated_stats:
+            pct = 100.0 * covered / count if count else 0.0
+            rows.append(
+                f"| {cell(assembly)} (generated) | {covered}/{count} "
+                f"({pct:.2f}%) | - |")
+        table = "\n".join([
+            "## Coverage",
+            "",
+            "| Assembly | Line | Branch |",
+            "| --- | ---: | ---: |",
+            *rows,
+            "",
+            f"Thresholds: product line >= {args.min_line:g}%, "
+            f"branch >= {args.min_branch:g}%"
+            + (f", generated line >= {args.min_generated_line:g}%"
+               if args.generated_assembly else "")
+            + ".",
+            "",
+        ])
+        try:
+            with open(args.summary_markdown, "w", encoding="utf-8") as fh:
+                fh.write(table)
+        except OSError as error:
+            print(f"error: cannot write summary {args.summary_markdown}: "
+                  f"{error}", file=sys.stderr)
+            failed = True
     return 1 if failed else 0
 
 
