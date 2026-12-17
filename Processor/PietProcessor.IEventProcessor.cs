@@ -40,11 +40,14 @@ public sealed partial class PietProcessor : IEventProcessor
         var width = program.Width;
         var height = program.Height;
 
-        var dp = 0;
-        var cc = 0;
-        var cx = 0;
-        var cy = 0;
-        var stack = new List<int>();
+        // Seed from the context: the initial state, or the resumed
+        // state when the context carries one. The stack list is
+        // adopted (and mutated) by this run.
+        var dp = context.SeedDirectionPointer;
+        var cc = context.SeedCodelChooser;
+        var cx = context.SeedX;
+        var cy = context.SeedY;
+        var stack = context.SeedStack ?? [];
 
         while (!cancellationToken.IsCancellationRequested)
         {

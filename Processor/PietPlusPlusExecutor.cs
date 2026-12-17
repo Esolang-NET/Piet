@@ -93,20 +93,24 @@ static class PietPlusPlusExecutor
         bool emitStepEvents,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        context.ResetRunState();
+        // PietProcessor has already reset/seeded the context.
         await Task.Yield();
 
         var program = context.Program;
         var width = program.Width;
         var height = program.Height;
 
-        var dp = 0;
-        var cc = 0;
-        var cx = 0;
-        var cy = 0;
-        // parentStacks tracks the navigation path for Up/Down commands
-        var parentStacks = new Stack<List<PietPlusPlusValue>>();
-        var currentStack = new List<PietPlusPlusValue>();
+        // Seed from the context: the initial state, or the resumed
+        // state when the context carries one. The stack lists are
+        // adopted (and mutated) by this run.
+        var dp = context.SeedDirectionPointer;
+        var cc = context.SeedCodelChooser;
+        var cx = context.SeedX;
+        var cy = context.SeedY;
+        // parentStacks tracks the navigation path for Up/Down
+        // commands, outermost parent first.
+        var parentStacks = context.SeedParentStacks ?? [];
+        var currentStack = context.SeedNestedStack ?? [];
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -219,7 +223,10 @@ static class PietPlusPlusExecutor
                             break;
                         case 10: // Up: navigate to parent stack
                             if (parentStacks.Count > 0)
-                                currentStack = parentStacks.Pop();
+                            {
+                                currentStack = parentStacks[^1];
+                                parentStacks.RemoveAt(parentStacks.Count - 1);
+                            }
                             break;
                         case 11: // Multiply
                             if (currentStack.Count >= 2)
@@ -237,13 +244,13 @@ static class PietPlusPlusExecutor
                             if (parentStacks.Count > 0 && currentStack.Count >= 1)
                             {
                                 var val = Pop(currentStack);
-                                parentStacks.Peek().Add(val);
+                                parentStacks[^1].Add(val);
                             }
                             break;
                         case 14: // Down: navigate into top stack (if top is a stack)
                             if (currentStack.Count >= 1 && currentStack[^1].IsStack)
                             {
-                                parentStacks.Push(currentStack);
+                                parentStacks.Add(currentStack);
                                 currentStack = currentStack[^1].Stack!;
                             }
                             break;
@@ -390,7 +397,7 @@ static class PietPlusPlusExecutor
             // The step (including any I/O events it produced above) is
             // complete; record its boundary before marking it.
             context.UpdateBoundary(
-                cx, cy, dp, cc, currentStack, parentStacks.Count, stepInfo!);
+                cx, cy, dp, cc, currentStack, parentStacks, stepInfo!);
             if (emitStepEvents)
                 yield return Step(context.Steps);
         }

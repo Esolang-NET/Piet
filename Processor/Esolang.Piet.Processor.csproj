@@ -18,6 +18,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Tests exercise the internal state-token codec and the
+         shell/fill graph construction of PietResumeStack. -->
+    <InternalsVisibleTo Include="Piet.Processor.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Esolang.Processor.Abstractions" />
   </ItemGroup>
 
