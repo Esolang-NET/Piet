@@ -8,10 +8,18 @@ Piet source generator for .NET.
 dotnet add package Esolang.Piet.Generator
 ```
 
+This installs the latest stable release (4.0.0); no
+`--prerelease` flag is needed. This document describes 4.0.0;
+the generated-runtime scope notes below are new in 4.0.0 and do
+not apply to 3.2.2 or earlier.
+
 
 ## Usage
 
-You can use PNG, GIF (.gif), ascii-piet text (.txt), or Netpbm PPM (P3, .ppm) as Piet source images.
+You can use PNG, GIF (.gif), ascii-piet text (.txt), ascii-piet++
+text (.appp, .txt2), or Netpbm PPM (P3, .ppm) as Piet source
+images. For Piet++ sources you must also select the language;
+see [Piet++ sources](#piet-sources) below.
 
 Use `GeneratePietMethodAttribute` on a `partial` method. The C# snippets in
 this document are complete `Program.cs` files using top-level statements:
@@ -59,9 +67,9 @@ partial class PietSample
 
 Nullable string input is supported; when `null` is passed, the generated adapter treats it as empty input.
 
-You can also embed small Piet programs inline using a data URI (`data:text/ascii-piet,...`) instead of a `PietImage` item.
+You can also embed small Piet programs inline using a data URI (`data:text/ascii-piet,...`, or `data:text/ascii-piet++,...` together with `language: LanguageType.PietPlusPlus`) instead of a `PietImage` item.
 
-In your project file, specify the image via `PietImage` (PNG, .gif, .txt, .ppm all supported):
+In your project file, specify the image via `PietImage` (PNG, .gif, .txt, .appp, .txt2, .ppm all supported). Without a `PietImage` registration the generator cannot find the file and reports `PT0005`. The attribute argument matches the file name, or the `PietLogicalPath` metadata when set:
 
 ```xml
 <ItemGroup>
@@ -72,6 +80,7 @@ In your project file, specify the image via `PietImage` (PNG, .gif, .txt, .ppm a
     <PietImage Include="samples\dot.gif" PietLogicalPath="dot.gif" />
     <PietImage Include="samples\dot-codel-11.gif" PietLogicalPath="dot-codel-11.gif" />
     <PietImage Include="samples\hw1-11.gif" PietLogicalPath="hw1-11.gif" />
+    <PietImage Include="samples\dot.appp" Language="PietPlusPlus" />
 </ItemGroup>
 ```
 
@@ -80,10 +89,50 @@ In your project file, specify the image via `PietImage` (PNG, .gif, .txt, .ppm a
 
 - PNG (standard)
 - GIF (`.gif`)
-- ascii-piet text format (`.txt`)
+- ascii-piet text format (`.txt`, also `.ap` / `.ascii-piet`)
+- ascii-piet++ text format (`.appp`, `.txt2`) for Piet++
 - Netpbm PPM (P3, `.ppm`)
 
-Image format is detected automatically from the file extension.
+The text/image format is detected automatically from the file
+extension. The language variant is not: see the next section.
+
+## Piet++ sources
+
+The `.appp`/`.txt2` extension selects the ascii-piet++ text
+format, but it does not by itself select the Piet++ language in
+the generator. Select Piet++ in one of two ways:
+
+1. The attribute's `language` argument:
+
+   ```csharp
+   using Esolang.Piet;
+
+   PietSample.RunDot();
+
+   partial class PietSample
+   {
+       [GeneratePietMethod("dot.appp", language: LanguageType.PietPlusPlus)]
+       public static partial void RunDot();
+   }
+   ```
+
+   with `<PietImage Include="samples\dot.appp" />` in the
+   project file. This is also the way to select Piet++ for an
+   inline `data:text/ascii-piet++,...` URI, which has no
+   `PietImage` item.
+
+2. `Language="PietPlusPlus"` metadata on the `PietImage` item,
+   as in the project-file example above; the attribute's
+   `language` argument can then be omitted
+   (`[GeneratePietMethod("dot.appp")]`).
+
+If both are given, a non-default attribute `language` argument
+wins over the `PietImage` metadata. `LanguageType.Piet` is the
+attribute argument's default value, so explicitly passing
+`language: LanguageType.Piet` cannot override
+`Language="PietPlusPlus"` metadata back to standard Piet. The `CodelSize` metadata on
+`PietImage` likewise supplies the default codel size, which the
+attribute's `codelSize` argument overrides when positive.
 
 ## Features
 
@@ -95,21 +144,37 @@ Image format is detected automatically from the file extension.
 
 | Category | Supported types |
 | --- | --- |
-| Return type | `void`, `int`, `System.Threading.Tasks.Task<int>`, `System.Threading.Tasks.ValueTask<int>`, `string`, `System.Threading.Tasks.Task<string>`, `System.Threading.Tasks.ValueTask<string>`, `System.Collections.Generic.IEnumerable<byte>`, `System.Collections.Generic.IAsyncEnumerable<byte>` |
-| Input parameter | `string`, `System.IO.TextReader`, `System.IO.Pipelines.PipeReader` |
+| Return type | `void`, `int`, `System.Threading.Tasks.Task`, `System.Threading.Tasks.Task<int>`, `System.Threading.Tasks.ValueTask`, `System.Threading.Tasks.ValueTask<int>`, `string`, `string?`, `System.Threading.Tasks.Task<string>`, `System.Threading.Tasks.Task<string?>`, `System.Threading.Tasks.ValueTask<string>`, `System.Threading.Tasks.ValueTask<string?>`, `System.Collections.Generic.IEnumerable<byte>`, `System.Collections.Generic.IAsyncEnumerable<byte>` |
+| Input parameter | `string`, `string?`, `System.IO.TextReader`, `System.IO.Pipelines.PipeReader` |
 | Output parameter | `System.IO.TextWriter`, `System.IO.Pipelines.PipeWriter` |
-| Other parameter | `System.Threading.CancellationToken` |
+| Other parameter | `System.Threading.CancellationToken`, `Microsoft.Extensions.Logging.ILogger`, `Microsoft.Extensions.Logging.ILogger<T>` |
+
+Nullable string input (`string?`) treats `null` as empty input.
+`byte[]` / `byte[]?` input is not supported and reports
+`PT0003`. A logger parameter is one of the ways to supply an
+`ILogger`; see [Logger Support](#logger-support).
 
 ## Required I/O Diagnostics
 
 Exit-code signatures (`int` / `Task<int>` / `ValueTask<int>`) are supported and currently return `0` for normal Piet completion.
 
-When the analyzed Piet program requires I/O, the method signature must expose a compatible mechanism.
+When the analyzed Piet program requires I/O, the method signature should expose a compatible mechanism.
 
 - `PT0007` is reported when output is required but no output mechanism is provided.
-  Output mechanism means either a non-`void` return type, `System.IO.TextWriter`, or `System.IO.Pipelines.PipeWriter`.
+  Output mechanism means a string or byte-sequence return type (`string`, `string?`, `Task<string>`, `Task<string?>`, `ValueTask<string>`, `ValueTask<string?>`, `IEnumerable<byte>`, `IAsyncEnumerable<byte>`), `System.IO.TextWriter`, or `System.IO.Pipelines.PipeWriter`. Exit-code and void-equivalent returns (`int`, `Task<int>`, `ValueTask<int>`, `Task`, `ValueTask`, `void`) do not count as an output mechanism.
 - `PT0008` is reported when input is required but no input mechanism is provided.
-  Input mechanism means `string`, `System.IO.TextReader`, or `System.IO.Pipelines.PipeReader`.
+  Input mechanism means `string` / `string?`, `System.IO.TextReader`, or `System.IO.Pipelines.PipeReader`.
+
+Both diagnostics (and `PT0010`, input provided but not
+required) have **Hidden** severity by default: they do not
+appear in build output, and generation still succeeds — but if
+execution actually reaches an output command with no output
+mechanism, or an input command with no input mechanism, the
+generated method throws `InvalidOperationException` at that
+point. The I/O scan is a sound over-approximation (it considers
+every adjacent codel pair), so these diagnostics can fire for
+I/O commands that execution never reaches. To surface them, raise the severity in `.editorconfig`,
+for example `dotnet_diagnostic.PT0007.severity = warning`.
 
 ## Signature Patterns
 
@@ -350,10 +415,11 @@ partial class PietSample
 
 ## Combination Rules
 
-- At most one input source: `string`, `TextReader`, or `PipeReader`.
+- At most one input source: `string` / `string?`, `TextReader`, or `PipeReader`.
 - At most one output destination: `TextWriter` or `PipeWriter`.
+- At most one `ILogger` / `ILogger<T>` parameter.
 - `TextWriter` / `PipeWriter` output parameters can be combined with `void`, `int`, `Task`, `Task<int>`, `ValueTask`, and `ValueTask<int>` return types.
-- `TextWriter` / `PipeWriter` output parameters **cannot** be combined with string or byte-sequence return types (`string`, `Task<string>`, `ValueTask<string>`, `IEnumerable<byte>`, `IAsyncEnumerable<byte>`) — reports `PT0011`.
+- `TextWriter` / `PipeWriter` output parameters **cannot** be combined with string or byte-sequence return types (`string`, `string?`, `Task<string>`, `Task<string?>`, `ValueTask<string>`, `ValueTask<string?>`, `IEnumerable<byte>`, `IAsyncEnumerable<byte>`) — reports `PT0011`.
 - `CancellationToken` may be combined with other supported parameters.
 - Use at most one `CancellationToken` parameter.
 
@@ -372,12 +438,22 @@ The generator automatically detects and injects logging support if an `ILogger` 
 
 When a logger is detected, the generated Piet code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged; the generated Piet++ runtime accepts and ignores the logger).
 
-**Example:**
+**Example** (requires a reference to
+`Microsoft.Extensions.Logging.Abstractions`, directly or
+transitively, and the `hello-world.png` `PietImage`
+registration from [Usage](#usage)):
+
 ```csharp
+using Esolang.Piet;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+Console.WriteLine(new MyPiet(NullLogger<MyPiet>.Instance).Run());
+
 public partial class MyPiet(ILogger<MyPiet> logger)
 {
     [GeneratePietMethod("hello-world.png")]
-    public partial void Run(); // 'logger' from primary constructor will be used
+    public partial string Run(); // 'logger' from primary constructor will be used
 }
 ```
 
@@ -452,11 +528,11 @@ For a concrete sample project and runnable examples, see [samples/Generator.UseC
 | [PT0001](Rules/PT0001.md) | Invalid image path parameter on attribute. |
 | [PT0002](Rules/PT0002.md) | Unsupported return type. |
 | [PT0003](Rules/PT0003.md) | Unsupported parameter type. |
-| [PT0004](Rules/PT0004.md) | Duplicate parameter kind (for input, output, or cancellation token). |
+| [PT0004](Rules/PT0004.md) | Duplicate parameter kind (for input, output, cancellation token, or logger). |
 | [PT0005](Rules/PT0005.md) | Image file not found. |
 | [PT0006](Rules/PT0006.md) | Invalid image format. |
-| [PT0007](Rules/PT0007.md) | Required output interface not provided. |
-| [PT0008](Rules/PT0008.md) | Required input interface not provided. |
+| [PT0007](Rules/PT0007.md) | Required output interface not provided (Hidden). |
+| [PT0008](Rules/PT0008.md) | Required input interface not provided (Hidden). |
 | [PT0009](Rules/PT0009.md) | Duplicate image path mapping. |
 | [PT0010](Rules/PT0010.md) | Input interface provided but not required (Hidden). |
 | [PT0011](Rules/PT0011.md) | String or byte-sequence return type conflicts with explicit output parameter (`TextWriter`/`PipeWriter`). |

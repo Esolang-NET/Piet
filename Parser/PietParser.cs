@@ -12,14 +12,19 @@ namespace Esolang.Piet.Parser;
 public static class PietParser
 {
     /// <summary>
-    /// 
+    /// Attempts to load a Piet program from raw bytes with a
+    /// specified extension, returning <see langword="false"/>
+    /// instead of throwing when the bytes are not a recognizable
+    /// Piet source. Supports .txt/.ap/.ascii-piet (ascii-piet),
+    /// .appp/.txt2 (ascii-piet++), .ppm, .gif, and common image
+    /// formats (PNG, JPEG, etc.).
     /// </summary>
-    /// <param name="bytes"></param>
-    /// <param name="ext"></param>
-    /// <param name="codelSize"></param>
-    /// <param name="program"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <param name="bytes">The byte array containing the source data.</param>
+    /// <param name="ext">The file extension indicating the source format.</param>
+    /// <param name="codelSize">The size of each codel in pixels.</param>
+    /// <param name="program">The parsed program when successful.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when parsing succeeded.</returns>
     public static bool TryParse(byte[] bytes, string ext, int codelSize,
 #if NETSTANDARD2_1_OR_GREATER
     [NotNullWhen(true)]
@@ -49,14 +54,16 @@ public static class PietParser
     }
     /// <summary>
     /// Loads a Piet program from raw image bytes with a specified extension.
-    /// Supports .txt (ascii-piet), .ppm, and common image formats (PNG, JPEG, etc.).
+    /// Supports .txt/.ap/.ascii-piet (ascii-piet), .appp/.txt2
+    /// (ascii-piet++), .ppm, .gif, and common image formats
+    /// (PNG, JPEG, etc.).
     /// </summary>
     /// <param name="bytes">The byte array containing the image data.</param>
     /// <param name="ext">The file extension indicating the image format.</param>
     /// <param name="codelSize">The size of each codel in pixels.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A PietProgram instance representing the parsed image.</returns>
-    /// <exception cref="ArgumentException"></exception>
+    /// <exception cref="ArgumentException">The extension is not a supported image format.</exception>
     public static PietProgram Parse(byte[] bytes, string ext, int codelSize = 1, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
