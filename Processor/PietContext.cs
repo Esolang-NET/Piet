@@ -472,10 +472,11 @@ public sealed class PietContext
     {
         if (InitialState is not null)
         {
-            if (initialSeeded)
-                initialSeeded = false;
-            else
+            if (!initialSeeded)
                 SeedFromInitialState();
+            // The seeded lists are adopted (and mutated) by this
+            // run, so the next run must materialize afresh.
+            initialSeeded = false;
             return;
         }
         Steps = 0;

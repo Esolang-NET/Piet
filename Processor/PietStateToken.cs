@@ -358,14 +358,15 @@ static class PietStateTokenPayload
 
         var unavailable = pietPlusPlus
             ? WriteGraphStack(writer, resume, cancellationToken)
-            : WriteStandardStack(writer, resume);
+            : WriteStandardStack(writer, resume, cancellationToken);
         return unavailable is null
             ? (writer.ToArray(), null)
             : (null, unavailable);
     }
 
     static string? WriteStandardStack(
-        StateTokenPayloadWriter writer, PietResumeState resume)
+        StateTokenPayloadWriter writer, PietResumeState resume,
+        CancellationToken cancellationToken)
     {
         if (resume.ParentStacks.Count > 0
             || resume.Stack.Values.Any(static value => value.IsStack))
@@ -375,8 +376,13 @@ static class PietStateTokenPayload
         if (resume.Stack.Values.Count > MaxStackElements)
             return TooLargeReason();
         writer.WriteUnsigned((ulong)resume.Stack.Values.Count);
+        var index = 0;
         foreach (var value in resume.Stack.Values)
+        {
+            if ((index++ & 0x3FF) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
             writer.WriteSigned(value.IntValue);
+        }
         return null;
     }
 
@@ -398,6 +404,7 @@ static class PietStateTokenPayload
         var visiting = new HashSet<PietResumeStack>();
         long totalElements = 0;
         var pending = new Stack<(PietResumeStack Node, bool Finish)>();
+        long iterations = 0;
         foreach (var root in resume.ParentStacks.Append(resume.Stack))
         {
             if (indices.ContainsKey(root))
@@ -405,7 +412,7 @@ static class PietStateTokenPayload
             pending.Push((root, false));
             while (pending.Count > 0)
             {
-                if ((order.Count & 0x3FF) == 0)
+                if ((iterations++ & 0x3FF) == 0)
                     cancellationToken.ThrowIfCancellationRequested();
                 var (node, finish) = pending.Pop();
                 if (finish)
@@ -585,6 +592,8 @@ static class PietStateTokenPayload
                 throw Malformed("The state token payload is truncated.");
             for (var i = 0UL; i < count; i++)
             {
+                if ((i & 0x3FF) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
                 var tag = reader.ReadUnsigned();
                 if (tag == 0)
                     node.MutableValues.Add(new PietResumeValue(ReadStackInt(reader)));
@@ -639,6 +648,7 @@ static class PietStateTokenPayload
         var depths = new Dictionary<PietResumeStack, int>();
         var visiting = new HashSet<PietResumeStack>();
         var pending = new Stack<(PietResumeStack Node, bool Finish)>();
+        long iterations = 0;
         foreach (var root in parents.Append(current))
         {
             if (depths.ContainsKey(root))
@@ -646,7 +656,7 @@ static class PietStateTokenPayload
             pending.Push((root, false));
             while (pending.Count > 0)
             {
-                if ((depths.Count & 0x3FF) == 0)
+                if ((iterations++ & 0x3FF) == 0)
                     cancellationToken.ThrowIfCancellationRequested();
                 var (node, finish) = pending.Pop();
                 if (finish)

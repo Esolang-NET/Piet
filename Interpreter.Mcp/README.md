@@ -117,7 +117,9 @@ remains the readable form. `completed`, `invalid_request`, and
 `stateToken` is then `null` and `stateTokenUnavailableReason` says why
 (a Piet++ stack that contains itself has no finite token form, and a
 very large state may exceed the issuance size cap); re-execution still
-advances past such states.
+advances past such states. Token issuance runs after execution stops
+(including on `timeout`, so a timed-out run stays resumable) and is
+bounded by the issuance size caps rather than `timeoutMs`.
 
 By default the token embeds the source and format, so resuming needs
 neither `source` nor `format`. With `includeStateSource: false` the
@@ -146,7 +148,7 @@ servers; only the payload is Piet-specific.
 | `maxOutputBytes` | 65,536 | 1,048,576 | Maximum output bytes returned (UTF-8 bytes) |
 | `state` | none | 1,000,000 characters | State token from a previous result to resume from |
 | `advanceSteps` | 1,000 | 100,000,000 | Step increment to execute when resuming |
-| `includeStateSource` | `true` | - | Embed the source in the issued token; `false` embeds only its hash |
+| `includeStateSource` | `true` (inherits the token's form when resuming) | - | Embed the source in the issued token; `false` embeds only its hash |
 
 If the program needs more input than supplied, the status is
 `waiting_input` (with `waitingForInput.kind` of `char` or `int`) and

@@ -65,14 +65,14 @@ static class StateTokenEnvelope
         cancellationToken.ThrowIfCancellationRequested();
         var method = 0;
         var compressed = payload;
-        var deflated = Compress(payload, method: 1);
+        var deflated = Compress(payload, method: 1, cancellationToken);
         if (deflated.Length < compressed.Length)
         {
             method = 1;
             compressed = deflated;
         }
         cancellationToken.ThrowIfCancellationRequested();
-        var brotlied = Compress(payload, method: 2);
+        var brotlied = Compress(payload, method: 2, cancellationToken);
         if (brotlied.Length < compressed.Length)
         {
             method = 2;
@@ -91,7 +91,7 @@ static class StateTokenEnvelope
         var crc = Crc32(data.AsSpan(0, HeaderLength + compressed.Length));
         BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(^4), crc);
         cancellationToken.ThrowIfCancellationRequested();
-        return Base58Encode(data);
+        return Base58Encode(data, cancellationToken);
     }
 
     /// <summary>
@@ -164,28 +164,31 @@ static class StateTokenEnvelope
         _ => "a different language",
     };
 
-    static byte[] Compress(byte[] payload, int method)
+    static byte[] Compress(
+        byte[] payload, int method, CancellationToken cancellationToken)
     {
         using var output = new MemoryStream();
-        if (method == 1)
-        {
-            using var stream = new DeflateStream(
-                output, CompressionLevel.Optimal, leaveOpen: true);
-            stream.Write(payload);
-        }
-        else
-        {
-            // Brotli quality trades token size against issuance time:
-            // maximum quality for typical small states, less for the
-            // rare huge payload where it would stall the call.
-            var quality = payload.Length <= 64 * 1024 ? 11
-                : payload.Length <= 512 * 1024 ? 9 : 6;
-            using var stream = new BrotliStream(
+        using Stream stream = method == 1
+            ? new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true)
+            : new BrotliStream(
                 output,
-                new BrotliCompressionOptions { Quality = quality },
+                new BrotliCompressionOptions
+                {
+                    // Brotli quality trades token size against
+                    // issuance time: maximum quality for typical
+                    // small states, less for the rare huge payload
+                    // where it would stall the call.
+                    Quality = payload.Length <= 64 * 1024 ? 11
+                        : payload.Length <= 512 * 1024 ? 9 : 6,
+                },
                 leaveOpen: true);
-            stream.Write(payload);
+        for (var offset = 0; offset < payload.Length; offset += 65536)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            stream.Write(payload.AsSpan(
+                offset, Math.Min(65536, payload.Length - offset)));
         }
+        stream.Dispose();
         return output.ToArray();
     }
 
@@ -301,7 +304,8 @@ static class StateTokenEnvelope
         return power;
     }
 
-    public static string Base58Encode(byte[] data)
+    public static string Base58Encode(
+        byte[] data, CancellationToken cancellationToken = default)
     {
         var zeros = 0;
         while (zeros < data.Length && data[zeros] == 0)
@@ -318,7 +322,7 @@ static class StateTokenEnvelope
 
         var buffer = new char[zeros + digits];
         buffer.AsSpan(0, zeros).Fill('1');
-        EncodeFixed(number, digits, buffer, zeros);
+        EncodeFixed(number, digits, buffer, zeros, cancellationToken);
         return new string(buffer);
     }
 
@@ -339,7 +343,9 @@ static class StateTokenEnvelope
 
     // Writes exactly `digits` base58 characters for a number below
     // 58^digits, zero-padded with '1' on the left.
-    static void EncodeFixed(BigInteger number, int digits, char[] buffer, int offset)
+    static void EncodeFixed(
+        BigInteger number, int digits, char[] buffer, int offset,
+        CancellationToken cancellationToken)
     {
         if (digits <= 10)
         {
@@ -351,10 +357,12 @@ static class StateTokenEnvelope
             }
             return;
         }
+        cancellationToken.ThrowIfCancellationRequested();
         var low = ChunkDigits(digits);
         var high = BigInteger.DivRem(number, ChunkPower(low), out var remainder);
-        EncodeFixed(high, digits - low, buffer, offset);
-        EncodeFixed(remainder, low, buffer, offset + digits - low);
+        EncodeFixed(high, digits - low, buffer, offset, cancellationToken);
+        EncodeFixed(
+            remainder, low, buffer, offset + digits - low, cancellationToken);
     }
 
     public static byte[] Base58Decode(

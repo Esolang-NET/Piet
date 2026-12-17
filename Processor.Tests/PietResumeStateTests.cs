@@ -331,6 +331,12 @@ public sealed class PietResumeStateTests
         var (output2, _) = await RunAsync(resumed, CancellationToken);
         await Assert.That(output2).IsEqualTo("A");
         await Assert.That(captured.Stack.Values[0].IntValue).IsEqualTo(65);
+
+        // And a third run still starts from the initial state, not
+        // from the second run's end state.
+        var (output3, _) = await RunAsync(resumed, CancellationToken);
+        await Assert.That(output3).IsEqualTo("A");
+        await Assert.That(resumed.Steps).IsEqualTo(2);
     }
 
     [Test]
