@@ -6,17 +6,13 @@ using System.Diagnostics.CodeAnalysis;
 // The server loop itself is covered through PietMcpServer's internal
 // RunAsync(ITransport, ...) overload over pipe transports (mirrors the
 // Interpreter entry-point exclusion).
-[ExcludeFromCodeCoverage]
-static class Program
+using var cancellationTokenSource = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
 {
-    static async Task<int> Main()
-    {
-        using var cancellationTokenSource = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
-        {
-            e.Cancel = true;
-            cancellationTokenSource.Cancel();
-        };
-        return await PietMcpServer.RunAsync(cancellationTokenSource.Token);
-    }
-}
+    e.Cancel = true;
+    cancellationTokenSource.Cancel();
+};
+return await PietMcpServer.RunAsync(cancellationTokenSource.Token);
+
+[ExcludeFromCodeCoverage]
+static partial class Program { }

@@ -59,17 +59,28 @@ dotnet run --project samples/Generator.UseConsole/Esolang.Piet.Generator.UseCons
 Example output:
 
 ```text
+RunAsciiPiet:
+RunInlineAsciiPiet:
+RunPpm:
 Running Piet generated sample...
+Hello, world!
 RunToString: Hello, world!
+
 RunToTaskString: Hello, world!
+
 RunToValueTaskString: Hello, world!
+
 RunToEnumerableBytes: Hello, world!
+
 RunToAsyncEnumerableBytes: Hello, world!
+
 RunWithStringInput:
 RunWithTextReader:
 RunWithPipeReader:
 RunWithPipeWriter: Hello, world!
+
 RunWithTextWriter: Hello, world!
+
 RunHw111Gif:Hello, world!
 ```
 
@@ -100,7 +111,10 @@ RunHw111Gif:Hello, world!
 - `RunWithPipeReader` -> `input-output.png`
 - `RunWithPipeWriter` -> `hello-world.png`
 - `RunWithTextWriter` -> `hello-world.png`
+- `RunAsciiPiet` -> `ascii-piet-sample.txt`
+- `RunPpm` -> `ppm-sample.ppm`
 - `RunInlineAsciiPiet` -> `data:text/ascii-piet;codel-size=1,l_ C`
+- `RunDotAsciiPietPlusPlus` -> `dot.appp`
 - `RunDotGif` -> `dot.gif`
 - `RunDotCodel11Gif` -> `dot-codel-11.gif` (codel size 11)
 - `RunHw111Gif` -> `hw1-11.gif` (codel size 11)

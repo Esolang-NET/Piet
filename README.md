@@ -9,6 +9,9 @@ Write Piet program once, call it as a C# method.
 ```csharp
 using Esolang.Piet;
 
+Console.WriteLine(PietSample.HelloWorld());
+Console.WriteLine(PietSample.HelloWorldPietPlusPlus());
+
 partial class PietSample
 {
     [GeneratePietMethod("Programs/hello.png")]

@@ -13,10 +13,20 @@ dotnet add package Esolang.Piet.Generator
 
 You can use PNG, GIF (.gif), ascii-piet text (.txt), or Netpbm PPM (P3, .ppm) as Piet source images.
 
-Use `GeneratePietMethodAttribute` on a `partial` method.
+Use `GeneratePietMethodAttribute` on a `partial` method. The C# snippets in
+this document are complete `Program.cs` files using top-level statements:
+the call sites come first, and the `partial` class carrying the generated
+methods follows. They assume the default console template's implicit usings
+(`<ImplicitUsings>enable</ImplicitUsings>`).
 
 ```csharp
 using Esolang.Piet;
+
+Console.WriteLine(PietSample.RunToString());
+Console.WriteLine(PietSample.RunInlineAsciiPiet());
+Console.WriteLine(PietSample.RunAsciiPiet());
+Console.WriteLine(PietSample.RunPpm());
+Console.WriteLine(PietSample.RunHw111Gif());
 
 partial class PietSample
 {
@@ -110,32 +120,31 @@ The generator accepts one input source and one output destination at most.
 ```csharp
 using Esolang.Piet;
 
+PietSample.RunNoOp();
+PietSample.RunToConsole();
+
 partial class PietSample
 {
     [GeneratePietMethod("no-op.png")]
     public static partial void RunNoOp();
+
+    [GeneratePietMethod("hello-world.png")]
+    public static partial void RunWithTextWriter(System.IO.TextWriter output);
+
+    // If you want console behavior, write a wrapper explicitly.
+    public static void RunToConsole() => RunWithTextWriter(Console.Out);
 }
 ```
 
 No implicit `Console.In` or `Console.Out` is injected.
 
-```csharp
-PietSample.RunNoOp();
-```
-
-If you want console behavior, write a wrapper explicitly:
-
-```csharp
-public static void RunToConsole()
-{
-    RunWithTextWriter(Console.Out);
-}
-```
-
 ### 2. Return as `string`
 
 ```csharp
 using Esolang.Piet;
+
+var asString = PietSample.RunToString();
+Console.WriteLine($"RunToString: {asString}");
 
 partial class PietSample
 {
@@ -146,15 +155,13 @@ partial class PietSample
 
 Collects output into an internal `StringWriter` and returns the result.
 
-```csharp
-var asString = PietSample.RunToString();
-Console.WriteLine($"RunToString: {asString}");
-```
-
 ### 3. Return as `Task<string>`
 
 ```csharp
 using Esolang.Piet;
+
+var taskString = await PietSample.RunToTaskString();
+Console.WriteLine($"RunToTaskString: {taskString}");
 
 partial class PietSample
 {
@@ -165,15 +172,13 @@ partial class PietSample
 
 Returns `Task.FromResult(output)`.
 
-```csharp
-var taskString = await PietSample.RunToTaskString();
-Console.WriteLine($"RunToTaskString: {taskString}");
-```
-
 ### 4. Return as `ValueTask<string>`
 
 ```csharp
 using Esolang.Piet;
+
+var valueTaskString = await PietSample.RunToValueTaskString();
+Console.WriteLine($"RunToValueTaskString: {valueTaskString}");
 
 partial class PietSample
 {
@@ -182,15 +187,14 @@ partial class PietSample
 }
 ```
 
-```csharp
-var valueTaskString = await PietSample.RunToValueTaskString();
-Console.WriteLine($"RunToValueTaskString: {valueTaskString}");
-```
-
 ### 5. Return as `IEnumerable<byte>`
 
 ```csharp
 using Esolang.Piet;
+using System.Text;
+
+var bytes = new List<byte>(PietSample.RunToEnumerableBytes());
+Console.WriteLine($"RunToEnumerableBytes: {Encoding.UTF8.GetString(bytes.ToArray())}");
 
 partial class PietSample
 {
@@ -201,15 +205,16 @@ partial class PietSample
 
 Yields UTF-8 encoded output bytes after buffered execution.
 
-```csharp
-var bytes = new List<byte>(PietSample.RunToEnumerableBytes());
-Console.WriteLine($"RunToEnumerableBytes: {Encoding.UTF8.GetString(bytes.ToArray())}");
-```
-
 ### 6. Return as `IAsyncEnumerable<byte>`
 
 ```csharp
 using Esolang.Piet;
+using System.Text;
+
+var asyncBytes = new List<byte>();
+await foreach (var b in PietSample.RunToAsyncEnumerableBytes(CancellationToken.None))
+    asyncBytes.Add(b);
+Console.WriteLine($"RunToAsyncEnumerableBytes: {Encoding.UTF8.GetString(asyncBytes.ToArray())}");
 
 partial class PietSample
 {
@@ -222,17 +227,13 @@ partial class PietSample
 Async iterator that streams UTF-8 output bytes progressively through a pipe.
 Cancellation is checked between reads and each yielded byte.
 
-```csharp
-var asyncBytes = new List<byte>();
-await foreach (var b in PietSample.RunToAsyncEnumerableBytes(CancellationToken.None))
-    asyncBytes.Add(b);
-Console.WriteLine($"RunToAsyncEnumerableBytes: {Encoding.UTF8.GetString(asyncBytes.ToArray())}");
-```
-
 ### 7. Input from `string`
 
 ```csharp
 using Esolang.Piet;
+
+var withStringInput = PietSample.RunWithStringInput("123");
+Console.WriteLine($"RunWithStringInput: {withStringInput}");
 
 partial class PietSample
 {
@@ -243,15 +244,13 @@ partial class PietSample
 
 Uses `input` as a `StringReader` source.
 
-```csharp
-var withStringInput = PietSample.RunWithStringInput("123");
-Console.WriteLine($"RunWithStringInput: {withStringInput}");
-```
-
 ### 8. Input from `TextReader`
 
 ```csharp
 using Esolang.Piet;
+
+var withTextReader = PietSample.RunWithTextReader(new StringReader("456\n"));
+Console.WriteLine($"RunWithTextReader: {withTextReader}");
 
 partial class PietSample
 {
@@ -262,15 +261,18 @@ partial class PietSample
 
 Uses `input` directly as text input (`null` is treated as `TextReader.Null`).
 
-```csharp
-var withTextReader = PietSample.RunWithTextReader(new StringReader("456\n"));
-Console.WriteLine($"RunWithTextReader: {withTextReader}");
-```
-
 ### 9. Input from `PipeReader`
 
 ```csharp
 using Esolang.Piet;
+using System.IO.Pipelines;
+using System.Text;
+
+var inputPipe = new Pipe();
+await inputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("789\n"));
+inputPipe.Writer.Complete();
+var withPipeReader = PietSample.RunWithPipeReader(inputPipe.Reader);
+Console.WriteLine($"RunWithPipeReader: {withPipeReader}");
 
 partial class PietSample
 {
@@ -281,18 +283,14 @@ partial class PietSample
 
 Wraps `PipeReader` as a `StreamReader` for text input.
 
-```csharp
-var inputPipe = new Pipe();
-await inputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("789\n"));
-inputPipe.Writer.Complete();
-var withPipeReader = PietSample.RunWithPipeReader(inputPipe.Reader);
-Console.WriteLine($"RunWithPipeReader: {withPipeReader}");
-```
-
 ### 10. Output to `TextWriter`
 
 ```csharp
 using Esolang.Piet;
+
+var textWriterOutput = new StringWriter();
+PietSample.RunWithTextWriter(textWriterOutput);
+Console.WriteLine($"RunWithTextWriter: {textWriterOutput}");
 
 partial class PietSample
 {
@@ -303,16 +301,17 @@ partial class PietSample
 
 Uses `output` directly (`null` is treated as `TextWriter.Null`).
 
-```csharp
-var textWriterOutput = new StringWriter();
-PietSample.RunWithTextWriter(textWriterOutput);
-Console.WriteLine($"RunWithTextWriter: {textWriterOutput}");
-```
-
 ### 11. Output to `PipeWriter`
 
 ```csharp
 using Esolang.Piet;
+using System.IO.Pipelines;
+
+var outputPipe = new Pipe();
+PietSample.RunWithPipeWriter(outputPipe.Writer);
+outputPipe.Writer.Complete();
+var pipeWriterResult = new StreamReader(outputPipe.Reader.AsStream()).ReadToEnd();
+Console.WriteLine($"RunWithPipeWriter: {pipeWriterResult}");
 
 partial class PietSample
 {
@@ -323,20 +322,16 @@ partial class PietSample
 
 Wraps `PipeWriter` as an auto-flushing `StreamWriter`.
 
-```csharp
-var outputPipe = new Pipe();
-PietSample.RunWithPipeWriter(outputPipe.Writer);
-outputPipe.Writer.Complete();
-var pipeWriterResult = new StreamReader(outputPipe.Reader.AsStream()).ReadToEnd();
-Console.WriteLine($"RunWithPipeWriter: {pipeWriterResult}");
-```
-
 ### 12. GIF with `codelSize`
 
 Specify `codelSize` when the codel size cannot be inferred from the file.
 
 ```csharp
 using Esolang.Piet;
+
+PietSample.RunDotGif();
+PietSample.RunDotCodel11Gif();
+Console.WriteLine($"RunHw111Gif: {PietSample.RunHw111Gif()}");
 
 partial class PietSample
 {
@@ -352,12 +347,6 @@ partial class PietSample
 ```
 
 `codelSize` sets the pixel width/height of each codel.
-
-```csharp
-PietSample.RunDotGif();
-PietSample.RunDotCodel11Gif();
-Console.WriteLine($"RunHw111Gif: {PietSample.RunHw111Gif()}");
-```
 
 ## Combination Rules
 
