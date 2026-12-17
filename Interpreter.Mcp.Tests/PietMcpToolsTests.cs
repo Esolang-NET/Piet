@@ -1052,9 +1052,10 @@ public class PietMcpToolsTests
             await Assert.That(client.ServerInfo?.Version).DoesNotEndWith(".0.0.0");
 
             var tools = await client.ListToolsAsync(cancellationToken: cancellation.Token);
-            await Assert.That(tools.Count).IsEqualTo(2);
+            await Assert.That(tools.Count).IsEqualTo(3);
             await Assert.That(tools[0].Name).IsEqualTo("piet_run");
             await Assert.That(tools[1].Name).IsEqualTo("piet_step");
+            await Assert.That(tools[2].Name).IsEqualTo("piet_parse");
 
             var outputSchema = tools[0].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(outputSchema).Contains("completed");
@@ -1251,6 +1252,39 @@ public class PietMcpToolsTests
             await Assert.That(selfContainingStructured
                 .GetProperty("stateTokenUnavailableReason").GetString())
                 .Contains("contains itself");
+
+            // piet_parse round trip over the protocol: text to PNG
+            // image content, then back to text.
+            var parseSchema = tools[2].ReturnJsonSchema?.GetRawText() ?? string.Empty;
+            await Assert.That(parseSchema).Contains("colorTable");
+            await Assert.That(parseSchema).Contains("imageBase64");
+            var renderedResult = await client.CallToolAsync(
+                "piet_parse",
+                new Dictionary<string, object?>
+                {
+                    ["source"] = "l_ C",
+                    ["codelSize"] = 2,
+                },
+                cancellationToken: cancellation.Token);
+            var renderedStructured = renderedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(renderedStructured.GetProperty("status").GetString())
+                .IsEqualTo("completed");
+            await Assert.That(renderedResult.Content.OfType<ImageContentBlock>().Count())
+                .IsEqualTo(1);
+            var renderedBase64 = renderedStructured.GetProperty("imageBase64").GetString();
+            var parsedResult = await client.CallToolAsync(
+                "piet_parse",
+                new Dictionary<string, object?>
+                {
+                    ["imageBase64"] = renderedBase64,
+                    ["codelSize"] = 2,
+                },
+                cancellationToken: cancellation.Token);
+            var parsedStructured = parsedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(parsedStructured.GetProperty("text").GetString())
+                .IsEqualTo("l_ C");
         }
         finally
         {

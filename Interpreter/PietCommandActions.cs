@@ -7,40 +7,110 @@ namespace Esolang.Piet.Interpreter;
 
 static class PietCommandActions
 {
-    public static async Task<int> RunAsync(string? path, string? asciiPietText, int codelSize, bool asciiPiet, bool pietPlusPlus, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string? path, string? asciiPietText, int codelSize, bool asciiPiet, bool pietPlusPlus, string? outputImage, int? imageCodelSize, CancellationToken cancellationToken)
     {
-        PietProgram program;
-        LanguageType language;
-        if (!string.IsNullOrWhiteSpace(asciiPietText))
-        {
-            var bytes = Encoding.ASCII.GetBytes(asciiPietText);
-            program = PietParser.Parse(bytes, pietPlusPlus ? ".appp" : ".txt", codelSize, cancellationToken);
-            language = pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet;
-        }
-        else
-        {
-            program = PietParser.Parse(path!, codelSize, cancellationToken);
-            // The parser treats .appp/.txt2 files as ascii-piet++, so execute
-            // them as Piet++ too; --piet-plus-plus alone only selects the
-            // output format for other file sources parsed as Piet.
-            var ext = Path.GetExtension(path!);
-            language = ext.Equals(".appp", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".txt2", StringComparison.OrdinalIgnoreCase)
-                ? LanguageType.PietPlusPlus
-                : LanguageType.Piet;
-        }
+        var (program, language) = LoadProgram(
+            path, asciiPietText, codelSize, pietPlusPlus,
+            interpretImageAsPietPlusPlus: outputImage is not null,
+            cancellationToken);
 
+        if (outputImage is not null)
+            return await WriteImageAsync(
+                program, language, outputImage, imageCodelSize, cancellationToken);
         if (asciiPiet)
-            return pietPlusPlus ? WriteAsciiPietPlusPlus(program) : await WriteAsciiPietAsync(program);
+            return pietPlusPlus || language == LanguageType.PietPlusPlus ? WriteAsciiPietPlusPlus(program) : await WriteAsciiPietAsync(program);
 
         var processor = new PietProcessor(program, language);
         return await processor.RunToConsoleAsync(cancellationToken);
     }
 
-    public static Task<int> ParseAsync(string path, int codelSize, bool pietPlusPlus, CancellationToken cancellationToken = default)
+    public static async Task<int> ParseAsync(string? path, string? asciiPietText, int codelSize, bool pietPlusPlus, string? outputImage, int? imageCodelSize, CancellationToken cancellationToken = default)
     {
-        var program = PietParser.Parse(path, codelSize, cancellationToken);
-        return pietPlusPlus ? Task.FromResult(WriteAsciiPietPlusPlus(program)) : WriteAsciiPietAsync(program);
+        var (program, language) = LoadProgram(
+            path, asciiPietText, codelSize, pietPlusPlus,
+            interpretImageAsPietPlusPlus: true,
+            cancellationToken);
+        if (outputImage is not null)
+            return await WriteImageAsync(
+                program, language, outputImage, imageCodelSize, cancellationToken);
+        return pietPlusPlus || language == LanguageType.PietPlusPlus ? WriteAsciiPietPlusPlus(program) : await WriteAsciiPietAsync(program);
+    }
+
+    // Loads a program from inline text or a file and reports the
+    // language its colors belong to. Text follows --piet-plus-plus;
+    // .appp/.txt2 files are ascii-piet++ by extension. For other
+    // files the flag only selects the ascii-piet++ text output
+    // format (the program is parsed and executed as Piet), except
+    // when rendering an image, where it also interprets the image
+    // colors as Piet++ colors so the conversion round-trips.
+    static (PietProgram Program, LanguageType Language) LoadProgram(
+        string? path,
+        string? asciiPietText,
+        int codelSize,
+        bool pietPlusPlus,
+        bool interpretImageAsPietPlusPlus,
+        CancellationToken cancellationToken)
+    {
+        if (asciiPietText is not null)
+        {
+            if (asciiPietText.Any(static c => c > 0x7F))
+                throw new InvalidDataException("ascii-piet text must be ASCII.");
+            var bytes = Encoding.ASCII.GetBytes(asciiPietText);
+            var program = PietParser.Parse(bytes, pietPlusPlus ? ".appp" : ".txt", codelSize, cancellationToken);
+            return (program, pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet);
+        }
+
+        var ext = Path.GetExtension(path!);
+        if (ext.Equals(".appp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".txt2", StringComparison.OrdinalIgnoreCase))
+            return (PietParser.Parse(path!, codelSize, cancellationToken), LanguageType.PietPlusPlus);
+        if (pietPlusPlus && interpretImageAsPietPlusPlus)
+        {
+            var bytes = File.ReadAllBytes(path!);
+            var isText = ext.Equals(".txt", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".ap", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".ascii-piet", StringComparison.OrdinalIgnoreCase);
+            if (isText)
+                return (PietParser.Parse(bytes, ".appp", codelSize, cancellationToken), LanguageType.PietPlusPlus);
+            if (PietParser.TryParse(bytes, ext.ToLowerInvariant(), codelSize, LanguageType.PietPlusPlus, out var program, cancellationToken))
+                return (program, LanguageType.PietPlusPlus);
+            throw new InvalidDataException(
+                $"Image pixels do not match the Piet++ colors: {path}");
+        }
+        return (PietParser.Parse(path!, codelSize, cancellationToken), LanguageType.Piet);
+    }
+
+    // Writes the program as an image: PNG for .png and "-", PPM
+    // (P3) for .ppm. The default scale is 10 pixels per codel so
+    // the image stays visible; --image-codel-size overrides it.
+    static async Task<int> WriteImageAsync(
+        PietProgram program,
+        LanguageType language,
+        string outputImage,
+        int? imageCodelSize,
+        CancellationToken cancellationToken)
+    {
+        var codelSize = imageCodelSize ?? 10;
+        byte[] bytes;
+        if (outputImage == "-"
+            || outputImage.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            bytes = PietImageEncoder.EncodePng(program, language, codelSize, cancellationToken);
+        else if (outputImage.EndsWith(".ppm", StringComparison.OrdinalIgnoreCase))
+            bytes = PietImageEncoder.EncodePpm(program, language, codelSize, cancellationToken);
+        else
+            throw new ArgumentException(
+                $"Unsupported output image format: {outputImage} (use .png, .ppm, or - for PNG on standard output).",
+                nameof(outputImage));
+        if (outputImage == "-")
+        {
+            await using var stdout = Console.OpenStandardOutput();
+            await stdout.WriteAsync(bytes, cancellationToken);
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(outputImage, bytes, cancellationToken);
+        }
+        return 0;
     }
 
     public static Task<int> ColorsAsync(bool pietPlusPlus)
@@ -66,48 +136,26 @@ static class PietCommandActions
 
     static void WriteAsciiPietTable()
     {
-        (string Name, char Char, char Eol)[] entries =
-        [
-            ("Black",         ' ', '@'),
-            ("Dark Blue",     'a', 'A'),
-            ("Dark Green",    'b', 'B'),
-            ("Dark Cyan",     'c', 'C'),
-            ("Dark Red",      'd', 'D'),
-            ("Dark Magenta",  'e', 'E'),
-            ("Dark Yellow",   'f', 'F'),
-            ("Blue",          'i', 'I'),
-            ("Green",         'j', 'J'),
-            ("Cyan",          'k', 'K'),
-            ("Red",           'l', 'L'),
-            ("Magenta",       'm', 'M'),
-            ("Yellow",        'n', 'N'),
-            ("Light Blue",    'q', 'Q'),
-            ("Light Green",   'r', 'R'),
-            ("Light Cyan",    's', 'S'),
-            ("Light Red",     't', 'T'),
-            ("Light Magenta", 'u', 'U'),
-            ("Light Yellow",  'v', 'V'),
-            ("White",         '?', '_'),
-        ];
-
         Console.WriteLine("ascii-piet color encoding:");
-        Console.WriteLine($"{"Color",-16}  {"Char",5}  {"EOL",5}");
-        foreach (var (name, ch, eol) in entries)
-            Console.WriteLine($"{name,-16}  {$"'{ch}'",5}  {$"'{eol}'",5}");
+        Console.WriteLine($"{"Color",-16}  {"Char",5}  {"EOL",5}  {"Hex",7}");
+        foreach (var entry in PietColorTable.Entries(LanguageType.Piet))
+            Console.WriteLine($"{entry.DisplayName,-16}  {$"'{entry.Character}'",5}  {$"'{entry.EndOfLineCharacter}'",5}  {entry.Hex,7}");
     }
 
     static void WriteAsciiPietPlusPlusTable()
     {
         Console.WriteLine("ascii-piet++ color encoding:");
-        Console.WriteLine($"{"Index",5}  {"Char",5}");
-        Console.WriteLine($"{0,5}  {$"' '",5}  (Black)");
-        for (var i = 0; i < 10; i++)
-            Console.WriteLine($"{1 + i,5}  {$"'{(char)('0' + i)}'",5}");
-        for (var i = 0; i < 26; i++)
-            Console.WriteLine($"{11 + i,5}  {$"'{(char)('a' + i)}'",5}");
-        for (var i = 0; i < 26; i++)
-            Console.WriteLine($"{37 + i,5}  {$"'{(char)('A' + i)}'",5}");
-        Console.WriteLine($"{63,5}  {$"'~'",5}  (White)");
+        Console.WriteLine($"{"Index",5}  {"Char",5}  {"Hex",7}");
+        foreach (var entry in PietColorTable.Entries(LanguageType.PietPlusPlus))
+        {
+            var suffix = entry.Index switch
+            {
+                0 => "  (Black)",
+                63 => "  (White)",
+                _ => string.Empty,
+            };
+            Console.WriteLine($"{entry.Index,5}  {$"'{entry.Character}'",5}  {entry.Hex,7}{suffix}");
+        }
         Console.WriteLine($"{"EOL",-5}  {"'|' / '@'",5}  (row separators; CR/LF are ignored)");
     }
 }

@@ -121,6 +121,57 @@ public static class PietParser
         return Parse(bytes, ext, codelSize, cancellationToken);
     }
 
+    /// <summary>
+    /// Reads the pixel dimensions of an image (GIF, Netpbm PPM P3,
+    /// PNG, JPEG, and the other formats <see cref="Parse(byte[], string, int, CancellationToken)"/>
+    /// accepts) from its header, without decoding the pixels, so a
+    /// caller can bound the decoded size before parsing. Returns
+    /// <see langword="false"/> when the bytes carry no recognizable
+    /// image header.
+    /// </summary>
+    public static bool TryGetImageDimensions(
+        byte[] bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (bytes is null || bytes.Length == 0)
+            return false;
+        if (GifParser.LooksLikeGif(bytes))
+        {
+            if (bytes.Length < 10)
+                return false;
+            width = bytes[6] | bytes[7] << 8;
+            height = bytes[8] | bytes[9] << 8;
+            return width > 0 && height > 0;
+        }
+        if (NetpbmPpmParser.TryReadDimensions(bytes, out width, out height))
+            return true;
+        using var stream = new SKMemoryStream(bytes);
+        using var codec = SKCodec.Create(stream);
+        if (codec is not null)
+        {
+            width = codec.Info.Width;
+            height = codec.Info.Height;
+            return width > 0 && height > 0;
+        }
+        // The raw PNG fallback in Parse accepts some PNGs SkiaSharp
+        // rejects; read their dimensions from the IHDR chunk.
+        if (bytes.Length >= 24
+            && bytes[0] == 0x89 && bytes[1] == 0x50
+            && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A
+            && bytes[6] == 0x1A && bytes[7] == 0x0A
+            && ReadInt32BE(bytes, 8) == 13
+            && bytes[12] == (byte)'I' && bytes[13] == (byte)'H'
+            && bytes[14] == (byte)'D' && bytes[15] == (byte)'R')
+        {
+            width = ReadInt32BE(bytes, 16);
+            height = ReadInt32BE(bytes, 20);
+            return width > 0 && height > 0;
+        }
+        return false;
+    }
+
     static byte[] ReadAllBytes(string path, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

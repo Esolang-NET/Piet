@@ -30,6 +30,9 @@ Console.WriteLine($"Top-left codel: {program[0, 0]}");
 - `PietParser.Parse(string path)` loads a Piet image file and returns a `PietProgram`.
 - `PietProgram` exposes `Width`, `Height`, `Codels`, and an indexer for coordinate access.
 - `PietColor` represents the normalized Piet palette including black, white, and the 18 command colors.
+- `PietColorTable.Entries(language)` returns the canonical ascii-piet / ascii-piet++ character-to-color table (character, end-of-line marker, name, exact RGB).
+- `PietImageEncoder.EncodePng` / `EncodePpm` render a `PietProgram` back to an image at a given codel size (the inverse of image parsing; PNG encoding uses SkiaSharp, already a dependency for decoding).
+- `PietParser.TryGetImageDimensions` reads an image's pixel dimensions from its header without decoding, so callers can bound the decoded size.
 
 
 ## Supported Formats
