@@ -10,6 +10,12 @@ This package is intended to execute parsed Piet programs and host the core Piet 
 dotnet add package Esolang.Piet.Processor
 ```
 
+This installs the latest stable release (4.0.0); no
+`--prerelease` flag is needed. This document describes 4.0.0;
+`PietContext`, step limits/events, step-boundary state, and
+state tokens are new in 4.0.0 and are not available in 3.2.2 or
+earlier.
+
 ## Usage
 
 ### Basic Usage (Event Streaming)
@@ -28,6 +34,23 @@ await foreach (var ev in processor.RunAsyncEnumerable())
 {
     // Handle events (OutputInt, OutputChar, etc.)
 }
+```
+
+### Piet++ Execution
+
+Parsing a `.appp`/`.txt2` file yields the program, but the
+language variant is chosen at execution time. Pass
+`LanguageType.PietPlusPlus` (from `Esolang.Piet.Parser`) to the
+processor or context; the default is standard Piet:
+
+```csharp
+using Esolang.Piet.Parser;
+using Esolang.Piet.Processor;
+
+var program = PietParser.Parse("dot.appp");
+var processor = new PietProcessor(program, LanguageType.PietPlusPlus);
+// or: var context = new PietContext(program, LanguageType.PietPlusPlus);
+//     var processor = new PietProcessor(context);
 ```
 
 ### Simplified Execution (Extensions)
@@ -151,11 +174,6 @@ rejects corruption, version mismatch, language mismatch, and limit
 excess with distinct `PietStateTokenException` messages. Issuance is
 given up with a reason for a self-containing stack or an over-limit
 state.
-
-## Current Status
-
-- `PietProcessor` executes parsed `PietProgram` instances.
-- The processor implements `IEventProcessor` and streams events via `RunAsyncEnumerable()`.
 
 ## Notes
 

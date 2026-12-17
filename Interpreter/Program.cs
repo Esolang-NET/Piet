@@ -12,11 +12,11 @@ partial class Program
     /// <summary>
     /// Runs the dotnet-piet command-line tool with the specified arguments, input reader, and output writer.
     /// </summary>
-    /// <param name="args"></param>
-    /// <param name="reader"></param>
-    /// <param name="writer"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <param name="args">Command-line arguments.</param>
+    /// <param name="reader">Optional standard-input replacement, restored after the run.</param>
+    /// <param name="writer">Optional standard-output replacement, restored after the run.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The process exit code.</returns>
     [ExcludeFromCodeCoverage]
     public static async Task<int> RunAsync(string[] args, TextReader? reader = null, TextWriter? writer = null, CancellationToken cancellationToken = default)
     {
@@ -48,9 +48,9 @@ partial class Program
     /// <summary>
     /// Runs the dotnet-piet command-line tool with the specified arguments and cancellation token.
     /// </summary>
-    /// <param name="args"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <param name="args">Command-line arguments.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The process exit code.</returns>
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
         => await new RootCommand()
             .AddPietCommands()
@@ -60,8 +60,8 @@ partial class Program
     /// <summary>
     /// Runs the dotnet-piet command-line tool with the specified arguments and registers a cancellation handler for Ctrl+C.
     /// </summary>
-    /// <param name="args"></param>
-    /// <returns></returns>
+    /// <param name="args">Command-line arguments.</param>
+    /// <returns>The process exit code.</returns>
     [ExcludeFromCodeCoverage]
     static async Task<int> RunWithCancelRegisterAsync(string[] args)
     {
@@ -84,8 +84,8 @@ partial class Program
     /// <summary>
     /// Handles the Ctrl+C (CancelKeyPress) event by canceling the cancellation token source.
     /// </summary>
-    /// <param name="_"></param>
-    /// <param name="e"></param>
+    /// <param name="_">The event sender (unused).</param>
+    /// <param name="e">The cancel event arguments; process termination is suppressed so the run can stop cooperatively.</param>
     [ExcludeFromCodeCoverage]
     static void CancelKeyPress(object? _, ConsoleCancelEventArgs e)
     {

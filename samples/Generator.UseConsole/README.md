@@ -21,6 +21,7 @@ This sample uses multiple image formats:
 - `samples/dot.gif` (GIF, output)
 - `samples/dot-codel-11.gif` (GIF, output, codel size 11)
 - `samples/hw1-11.gif` (GIF, input + output, codel size 11)
+- `samples/dot.appp` (ascii-piet++ text, Piet++)
 
 
 Preview:
@@ -31,22 +32,30 @@ Preview:
 ascii-piet: `samples/ascii-piet-sample.txt`
 ppm: `samples/ppm-sample.ppm`
 gif: `samples/dot.gif`, `samples/dot-codel-11.gif`, `samples/hw1-11.gif`
+ascii-piet++: `samples/dot.appp`
 
 ## Config in csproj
 
 
-Images are connected through `PietImage` items (PNG, .gif, .txt, .ppm all supported):
+Images are connected through `PietImage` items (PNG, .gif, .txt, .appp, .txt2, .ppm all supported). This is the actual
+item group from the sample project file; note
+`Language="PietPlusPlus"` on `dot.appp`, which selects the
+Piet++ language for that source (the `.appp` extension alone
+only selects the ascii-piet++ text format — alternatively, pass
+`language: LanguageType.PietPlusPlus` on the
+`[GeneratePietMethod]` attribute):
 
 ```xml
 <ItemGroup>
   <PietImage Include="samples\no-op.png" PietLogicalPath="no-op.png" />
-  <PietImage Include="samples\hello-world.png" PietLogicalPath="hello-world.png" />
+  <PietImage Include="samples\hello-world.png" />
   <PietImage Include="samples\input-output.png" PietLogicalPath="input-output.png" />
   <PietImage Include="samples\ascii-piet-sample.txt" PietLogicalPath="ascii-piet-sample.txt" />
   <PietImage Include="samples\ppm-sample.ppm" PietLogicalPath="ppm-sample.ppm" />
   <PietImage Include="samples\dot.gif" />
   <PietImage Include="samples\dot-codel-11.gif" />
   <PietImage Include="samples\hw1-11.gif" />
+  <PietImage Include="samples\dot.appp" Language="PietPlusPlus" />
 </ItemGroup>
 ```
 
@@ -125,10 +134,14 @@ RunHw111Gif:Hello, world!
 
 - PNG (standard)
 - GIF (static, `.gif`)
-- ascii-piet text format (`.txt`)
+- ascii-piet text format (`.txt`, also `.ap` / `.ascii-piet`)
+- ascii-piet++ text format (`.appp`, `.txt2`) for Piet++
 - Netpbm PPM (P3, `.ppm`)
 
 Image format is detected automatically from the file extension.
+The Piet++ language itself is selected with
+`Language="PietPlusPlus"` metadata on the `PietImage` item or
+`language: LanguageType.PietPlusPlus` on the attribute.
 
 ## See also
 

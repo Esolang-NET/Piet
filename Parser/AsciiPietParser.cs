@@ -63,9 +63,9 @@ public static class AsciiPietParser
     /// <summary>
     /// Determines whether the given byte array appears to be an ascii-piet text file.
     /// </summary>
-    /// <param name="bytes"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <param name="bytes">The byte array to inspect.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when every byte is in the ascii-piet character set.</returns>
     public static bool LooksLikeAsciiPiet(byte[] bytes, CancellationToken cancellationToken = default)
     {
         foreach (var b in bytes)
@@ -133,8 +133,7 @@ public static class AsciiPietParser
     /// <param name="codelSize">The size of each codel in pixels.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A PietProgram instance representing the parsed ASCII-PIET text.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"></exception>
-    /// <exception cref="InvalidDataException"></exception>
+    /// <exception cref="InvalidDataException">The text contains a character outside the ascii-piet character set.</exception>
     static PietProgram InternalParse(string lines, int codelSize = 1, CancellationToken cancellationToken = default)
     {
         List<List<PietColor>> lineList = [];

@@ -38,7 +38,7 @@ public static class AsciiPietPlusPlusParser
     static readonly HashSet<byte> AllowedBytes = [.. CharToIndex.Keys.Select(c => (byte)c).Concat(EolMarkers.Select(c => (byte)c)).Concat([(byte)'\t', (byte)'\r', (byte)'\n'])];
 
     /// <summary>
-    /// Determines whether the given byte array looks like an ascii-piet2 file
+    /// Determines whether the given byte array looks like an ascii-piet++ file
     /// (all bytes are in the allowed character set).
     /// </summary>
     public static bool LooksLikeAsciiPietPlusPlus(byte[] bytes, CancellationToken cancellationToken = default)
@@ -52,9 +52,9 @@ public static class AsciiPietPlusPlusParser
     }
 
     /// <summary>
-    /// Parses an ascii-piet2 byte array into a <see cref="PietProgram"/>.
+    /// Parses an ascii-piet++ byte array into a <see cref="PietProgram"/>.
     /// </summary>
-    /// <param name="bytes">ASCII-encoded ascii-piet2 content.</param>
+    /// <param name="bytes">ASCII-encoded ascii-piet++ content.</param>
     /// <param name="codelSize">Codel size (1 or greater).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public static PietProgram Parse(byte[] bytes, int codelSize = 1, CancellationToken cancellationToken = default)
@@ -69,9 +69,9 @@ public static class AsciiPietPlusPlusParser
     }
 
     /// <summary>
-    /// Attempts to parse an ascii-piet2 byte array into a <see cref="PietProgram"/>.
+    /// Attempts to parse an ascii-piet++ byte array into a <see cref="PietProgram"/>.
     /// </summary>
-    /// <param name="bytes">ASCII-encoded ascii-piet2 content.</param>
+    /// <param name="bytes">ASCII-encoded ascii-piet++ content.</param>
     /// <param name="codelSize">Codel size (1 or greater).</param>
     /// <param name="program">Parsed program when successful.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

@@ -1356,6 +1356,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             // Keep legacy typo support for backward compatibility.
             else if (contentType is "text/ascii-piet" or "text/acii-piet")
                 ext = ".ap";
+            // "text/ascii-piet2" is the legacy name of ascii-piet++; keep accepting it.
             else if (contentType is "text/ascii-piet++" or "text/ascii-piet-plus-plus" or "text/ascii-piet2" or "text/appp")
                 ext = ".appp";
             else if (contentType == "image/x-portable-pixmap")

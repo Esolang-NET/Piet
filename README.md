@@ -2,9 +2,25 @@
 
 [![.NET](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml)
 
+> This document describes 4.0.0. The `step` debugging command,
+> state tokens, the MCP `piet_step`/`piet_parse` tools, and the
+> `PietContext` step/state APIs are new in 4.0.0 and are not
+> available in 3.2.2 or earlier.
+
 ## Quick Start (Generator)
 
-Write Piet program once, call it as a C# method.
+Write a Piet program once, call it as a C# method. Register each
+source file as a `PietImage` item in your project file (without
+this registration the generator reports `PT0005`, image file not
+found); the attribute argument is the file name, or the
+`PietLogicalPath` if you set one:
+
+```xml
+<ItemGroup>
+    <PietImage Include="Programs\hello.png" />
+    <PietImage Include="Programs\hello.appp" />
+</ItemGroup>
+```
 
 ```csharp
 using Esolang.Piet;
@@ -14,13 +30,22 @@ Console.WriteLine(PietSample.HelloWorldPietPlusPlus());
 
 partial class PietSample
 {
-    [GeneratePietMethod("Programs/hello.png")]
+    [GeneratePietMethod("hello.png")]
     public static partial string HelloWorld();
 
-    [GeneratePietMethod("Programs/hello.appp", language: LanguageType.PietPlusPlus)]
+    [GeneratePietMethod("hello.appp", language: LanguageType.PietPlusPlus)]
     public static partial string HelloWorldPietPlusPlus();
 }
 ```
+
+For Piet++ sources, select the language either with the
+attribute's `language: LanguageType.PietPlusPlus` argument as
+above, or with `Language="PietPlusPlus"` metadata on the
+`PietImage` item (then the attribute's `language` argument can
+be omitted).
+The `.appp`/`.txt2` extension alone does not select Piet++ in
+the generator. See [Piet++ Formats](#piet-formats) below and the
+[Generator README](./Generator/README.md) for details.
 
 ## Generator Guide
 
@@ -43,9 +68,17 @@ differences.
 
 ### Generator Signatures
 
-| Attribute Argument | `partial` Method Parameters (Input) | `partial` Method Return Types (Output) |
-| :--- | :--- | :--- |
-| `string` (Path/Inline) | `string`, `TextReader`, `PipeReader` | `void`, `int`, `Task<int>`, `ValueTask<int>`, `string`, `Task<string>`, `ValueTask<string>`, `IEnumerable<byte>`, `IAsyncEnumerable<byte>` |
+| Category | Supported types |
+| :--- | :--- |
+| Attribute argument | `string` image path (a registered `PietImage` file name or `PietLogicalPath`), or an inline `data:` URI; optional `codelSize` and `language` arguments |
+| Return type | `void`, `int`, `Task`, `Task<int>`, `ValueTask`, `ValueTask<int>`, `string`, `string?`, `Task<string>`, `Task<string?>`, `ValueTask<string>`, `ValueTask<string?>`, `IEnumerable<byte>`, `IAsyncEnumerable<byte>` |
+| Input parameter (at most one) | `string`, `string?`, `TextReader`, `PipeReader` |
+| Output parameter (at most one) | `TextWriter`, `PipeWriter` |
+| Other parameters | `CancellationToken`, `ILogger` / `ILogger<T>` (a logger can also come from a primary-constructor parameter or a field) |
+
+`byte[]` / `byte[]?` input is not supported. See the
+[Generator README](./Generator/README.md#supported-method-signatures)
+for the combination rules.
 
 ## Implementation Status
 
@@ -67,6 +100,9 @@ dotnet tool install -g dotnet-piet
 dotnet tool install -g dotnet-piet-mcp
 ```
 
+These commands install the latest stable release (4.0.0); no
+`--prerelease` flag is needed.
+
 ## Choose Package
 
 | Want to do | Package |
@@ -79,8 +115,21 @@ dotnet tool install -g dotnet-piet-mcp
 
 ## Piet++ Formats
 
-- `ascii-piet++` text: `.appp`, `.txt2`
-- With Generator, pass `language: LanguageType.PietPlusPlus` when using Piet++ sources.
+- `ascii-piet++` text: `.appp`, `.txt2` (row separators `|` or
+  `@`; actual newlines are ignored).
+- Parser: `PietParser.Parse` selects ascii-piet++ from the
+  `.appp`/`.txt2` extension; execute the result as Piet++ by
+  passing `LanguageType.PietPlusPlus` to `PietProcessor` /
+  `PietContext`.
+- Generator: the extension alone does not select Piet++; pass
+  `language: LanguageType.PietPlusPlus` on the attribute or set
+  `Language="PietPlusPlus"` metadata on the `PietImage` item.
+  Inline `data:text/ascii-piet++,...` URIs have no `PietImage`
+  item, so they always need the attribute's `language`
+  argument.
+- CLI: inline `--ascii-piet-text` follows `--piet-plus-plus`,
+  and `.appp`/`.txt2` files are Piet++ by extension; see the
+  [Interpreter README](./Interpreter/README.md).
 
 ## License
 
