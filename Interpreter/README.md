@@ -10,6 +10,12 @@ This package provides a .NET global tool entry point for running Piet image file
 dotnet tool install --global dotnet-piet
 ```
 
+This installs the latest stable release (4.0.0); no
+`--prerelease` flag is needed. This document describes 4.0.0;
+the `step` subcommand, state-token resume, and `--output-image`
+conversion are new in 4.0.0 and are not available in 3.2.2 or
+earlier.
+
 ## Usage
 
 ```bash
@@ -71,6 +77,22 @@ dotnet-piet --ascii-piet-text "~|" --piet-plus-plus
 ```
 
 In ascii-piet++, row separators can be either `|` or `@`. Actual newline characters (`\r`, `\n`) are ignored while parsing.
+
+Language determination on the root command: inline
+`--ascii-piet-text` follows `--piet-plus-plus`, and
+`.appp`/`.txt2` files are Piet++ by extension (with or without
+the flag). Other files — images and ascii-piet text — execute
+as standard Piet; for them `--piet-plus-plus` only selects the
+ascii-piet++ output format of `--ascii-piet`; when converting
+with `--output-image` instead of executing, the input image
+colors are interpreted as Piet++ colors so the conversion
+round-trips. The `step` subcommand follows the same
+determination as root execution. The `parse`
+subcommand differs in one respect: with `--piet-plus-plus` it
+always interprets its input as Piet++ — text files as
+ascii-piet++ and image colors as Piet++ colors — so
+`parse program.png --piet-plus-plus` reads a Piet++ image,
+while the root command would execute the same file as Piet.
 
 To show the ascii-piet character encoding table:
 
@@ -173,15 +195,10 @@ dotnet-piet path/to/program.png --max-steps 1000 --json
 Or with the included launch profile in this repository:
 
 ```bash
-dotnet run --project Interpreter/Esolang.Piet.Interpreter.csproj -f net10.0 --launch-profile Piet.HelloWorld
+dotnet run --project Interpreter/Esolang.Piet.Interpreter.csproj -f net11.0 --launch-profile Piet.HelloWorld
 ```
 
 The tool parses the image file and forwards the resulting `PietProgram` to `Esolang.Piet.Processor`.
-
-## Current Status
-
-- Command-line argument parsing is wired up.
-- `Esolang.Piet.Processor` is integrated and executes parsed programs.
 
 ## Notes
 

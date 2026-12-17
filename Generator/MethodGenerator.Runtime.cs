@@ -46,7 +46,7 @@ partial class MethodGenerator
         if (features == GeneratorFeatures.None)
             return;
         var enableLogging = (features & GeneratorFeatures.UseLogging) != 0;
-        // `logger? = null,` or string.Emtpy
+        // `logger? = null,` or string.Empty
         var withLoggingParameter = enableLogging ? "global::Microsoft.Extensions.Logging.ILogger? logger = null," : string.Empty;
         // `logger: logger,` or string.Empty
         var useLoggingParameter = enableLogging ? "logger: logger," : string.Empty;
@@ -553,7 +553,7 @@ partial class MethodGenerator
         if ((features & (GeneratorFeatures.Async | GeneratorFeatures.AsyncEnumerable)) != 0)
             builder.AppendLine($$"""
                 // ============================================================
-                // 2. Async: 全出力を Task<byte[]> として返す
+                // 2. Async: 出力は writeOutput コールバックへ1バイトずつ渡す
                 // ============================================================
 
                 [EditorBrowsable(EditorBrowsableState.Never)]

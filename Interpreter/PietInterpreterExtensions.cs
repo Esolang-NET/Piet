@@ -33,7 +33,7 @@ public static class PietInterpreterExtensions
         };
         var pietPlusPlusOption = new Option<bool>("--piet-plus-plus")
         {
-            Description = "Use ascii-piet++ format: interpret --ascii-piet-text as ascii-piet++, and write ascii-piet++ output when --ascii-piet is specified.",
+            Description = "Use ascii-piet++ format: interpret --ascii-piet-text as ascii-piet++ (Piet++ language; .appp/.txt2 files are Piet++ by extension), and write ascii-piet++ output when --ascii-piet is specified. Other files still execute as Piet; when converting with --output-image, their colors are interpreted as Piet++ colors.",
         };
 
         var outputImageOption = new Option<string?>("--output-image")
