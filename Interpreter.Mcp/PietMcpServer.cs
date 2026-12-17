@@ -1,6 +1,7 @@
 using Esolang.Piet.Parser;
 using Esolang.Piet.Processor;
 using Esolang.Processor;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
@@ -10,6 +11,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Esolang.Piet.Interpreter.Mcp;
 
@@ -219,6 +221,9 @@ public sealed record PietStepResult(
 [JsonSerializable(typeof(PietStepPosition))]
 [JsonSerializable(typeof(PietStepLastStep))]
 [JsonSerializable(typeof(PietStepWaitingForInput))]
+[JsonSerializable(typeof(PietParseResult))]
+[JsonSerializable(typeof(PietParseColorEntry))]
+[JsonSerializable(typeof(PietParseColorEntry[]))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int?))]
@@ -318,7 +323,7 @@ public static class PietMcpTools
         OutputSchemaType = typeof(PietRunResult))]
     [Description("Run a Piet program from ascii-piet text source (or ascii-piet++ text for the Piet++ language, via the format parameter) and return its output, " +
         "or resume incrementally from a previous result's stateToken by passing it as state (source and format may then be omitted; a hash-only token requires the same source again, and a source or format that does not match the token is invalid_request). " +
-        "Image input is not supported; source is text, one character per codel, and a token's embedded source is that ascii-piet/ascii-piet++ text as supplied plus the program dimensions. " +
+        "Source is text, one character per codel (convert an image first with piet_parse), and a token's embedded source is that ascii-piet/ascii-piet++ text as supplied plus the program dimensions. " +
         "Input is supplied up front (when resuming, only the appended part beyond the cumulative inputConsumed, re-supplying any unconsumed remainder): " +
         "character input consumes one character from input, number input consumes one line and parses it as an integer; " +
         "reads past the end (or an unparsable number line) push nothing. " +
@@ -500,7 +505,7 @@ public static class PietMcpTools
     // Normalizes the format argument: null when omitted (or empty),
     // otherwise whether it selects Piet++. False when the value is
     // neither known format name.
-    static bool TryNormalizeFormat(string? format, out bool? pietPlusPlus)
+    internal static bool TryNormalizeFormat(string? format, out bool? pietPlusPlus)
     {
         var normalizedFormat = format?.Trim().ToLowerInvariant();
         if (normalizedFormat is null or "")
@@ -895,7 +900,7 @@ public static class PietMcpTools
     // Parses the source, reporting parse_error / timeout (during
     // parsing) as a status instead of throwing. Caller cancellation
     // propagates.
-    static (PietProgram? Program, string? Status, string? Error) TryParseProgram(
+    internal static (PietProgram? Program, string? Status, string? Error) TryParseProgram(
         string source,
         bool pietPlusPlus,
         CancellationToken token,
@@ -1434,7 +1439,7 @@ public static class PietMcpTools
     // consecutive markers produce no empty rows). Unknown characters defer
     // to the parser's parse_error: it throws before padding, so deferring
     // cannot reintroduce the expansion.
-    static bool HasAcceptableDimensions(string source, bool pietPlusPlus)
+    internal static bool HasAcceptableDimensions(string source, bool pietPlusPlus)
     {
         long width = 0;
         long height = 0;
@@ -1551,7 +1556,9 @@ public static class PietMcpServer
     {
         var serializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
-            TypeInfoResolver = PietMcpJsonContext.Default,
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(
+                PietMcpJsonContext.Default,
+                McpJsonUtilities.DefaultOptions.TypeInfoResolver!),
         };
 
         return new McpServerOptions
@@ -1580,6 +1587,10 @@ public static class PietMcpServer
                 "and program dimensions (or only a source hash) and the inputClosed declaration; " +
                 "once that declaration is stored (the supplied input was fully consumed), " +
                 "appending more input to that token is rejected. " +
+                "Use piet_parse to convert between a Piet image and ascii-piet/ascii-piet++ text: " +
+                "pass imageBase64 to get text suitable as piet_run/piet_step source, or source text to render a PNG image " +
+                "(returned as an image content block and imageBase64). Its result always carries colorTable, the full " +
+                "character-to-color correspondence for the format. " +
                 "Execution is one-shot and bounded by step, time, and output limits.",
             ToolCollection =
             [
@@ -1589,6 +1600,9 @@ public static class PietMcpServer
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
                 McpServerTool.Create(
                     (Func<string?, string?, string?, long?, bool?, int?, int?, string?, long?, bool?, CancellationToken, Task<PietStepResult>>)PietMcpTools.StepAsync,
+                    new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
+                McpServerTool.Create(
+                    (Func<string?, string?, string?, int?, int?, CancellationToken, Task<CallToolResult>>)PietParseMcpTools.ParseAsync,
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
             ],
         };

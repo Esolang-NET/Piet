@@ -39,10 +39,11 @@ arguments. Point your MCP client at it, for example:
 | --- | --- |
 | `piet_run` | Run a Piet program from ascii-piet text source and return its output, or resume from a state token under a step limit. |
 | `piet_step` | Execute a Piet program up to a step count and return the interpreter state at that point, for debugging; resume incrementally from a state token or re-execute from the start. |
+| `piet_parse` | Convert between a Piet image and ascii-piet / ascii-piet++ text, in either direction, with the character-to-color table. |
 
 `piet_run` is one-shot: input is supplied up front and there is no session
-state or interactive I/O. Source is text only (image input is not supported),
-one character per codel: `ascii-piet` format runs standard Piet, and
+state or interactive I/O. Source is text, one character per codel
+(convert an image first with `piet_parse`): `ascii-piet` format runs standard Piet, and
 `ascii-piet++` format runs the Piet++ language. Alternatively, pass a
 previous result's `stateToken` as `state` to resume incrementally from that
 state without re-executing (and without passing the source again when the
@@ -238,6 +239,49 @@ the full top-level depth, `stackTruncated` whether anything was
 omitted or cut off, and `parentStackDepth` the Piet++ navigation depth
 of the current stack. The state token, by contrast, always carries the
 full untruncated stack.
+
+## Converting with `piet_parse`
+
+`piet_parse` converts between a Piet image and ascii-piet /
+ascii-piet++ text, in either direction:
+
+- Pass `imageBase64` (base64-encoded PNG, GIF, PPM, JPEG, or another
+  common image format; a `data:` URI is also accepted) to get the
+  canonical text, suitable as `piet_run`/`piet_step` source.
+  `codelSize` (default 1) is the pixels-per-codel sampling stride.
+- Pass `source` text instead to render it as a PNG image, returned
+  both as an MCP image content block and as `imageBase64` in the
+  structured result. `codelSize` (default 10) is the scale of each
+  codel in the output PNG.
+
+Exactly one of `source` and `imageBase64` must be given. `format`
+selects `ascii-piet` (default) or `ascii-piet++`; with
+`ascii-piet++`, image colors are interpreted and rendered as Piet++
+colors. Image pixels must match the format's exact colors.
+
+The structured result contains `status` (`completed`,
+`invalid_request`, `parse_error`, or `timeout`), `format`, `width`
+and `height` in codels, the canonical `text` (trailing black codels
+trimmed per row), `imageBase64`/`imageMimeType`/`imageWidth`/
+`imageHeight` for text-to-image conversion, the effective
+`codelSize`, `error`, and `colorTable`: the full
+character-to-color correspondence for the format (character,
+ascii-piet end-of-line marker, color name, and exact `#RRGGBB`
+image color), so text can be written and read without guessing.
+Ascii-piet in brief: space/`@` is black, `?`/`_` is white, and the
+18 command colors are `a`-`f` (dark), `i`-`n` (normal), `q`-`v`
+(light) in blue/green/cyan/red/magenta/yellow order, with the
+uppercase letter ending the row. Ascii-piet++ in brief: space is
+black (index 0), `0`-`9`/`a`-`z`/`A`-`Z` are indices 1-62, `~` is
+white (63), and `|` or `@` ends the row.
+
+Limits: `source` at most 1,000,000 characters and 1,000,000
+expanded codels; image at most 1,048,576 decoded bytes, 16,777,216
+pixels, and 1,000,000 codels; output PNG at most 16,777,216 pixels;
+`codelSize` at most 10,000; `timeoutMs` default 5,000, capped at
+30,000. Image encoding uses SkiaSharp, already a dependency of the
+parser for image decoding.
+
 
 ## See also
 

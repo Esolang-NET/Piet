@@ -12,6 +12,52 @@ static class NetpbmPpmParser
         return tokens.Count > 0 && string.Equals(tokens[0], "P3", StringComparison.Ordinal);
     }
 
+    // Reads only the P3 header tokens (magic, width, height) so a
+    // caller can bound the image size before the full tokenization
+    // in TryParseP3 allocates per-pixel data.
+    public static bool TryReadDimensions(byte[] bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        var tokens = new List<string>();
+        var builder = new StringBuilder();
+        var inComment = false;
+        foreach (var b in bytes)
+        {
+            var ch = (char)b;
+            if (inComment)
+            {
+                if (ch is '\r' or '\n')
+                    inComment = false;
+                continue;
+            }
+            if (ch == '#')
+            {
+                FlushToken(builder, tokens);
+                inComment = true;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                FlushToken(builder, tokens);
+            }
+            else
+            {
+                builder.Append(ch);
+                continue;
+            }
+            if (tokens.Count == 3)
+                break;
+        }
+        if (tokens.Count < 3)
+            FlushToken(builder, tokens);
+        return tokens.Count == 3
+            && string.Equals(tokens[0], "P3", StringComparison.Ordinal)
+            && int.TryParse(tokens[1], NumberStyles.None, CultureInfo.InvariantCulture, out width)
+            && width > 0
+            && int.TryParse(tokens[2], NumberStyles.None, CultureInfo.InvariantCulture, out height)
+            && height > 0;
+    }
+
     public static byte[] ParseP3(byte[] bytes, out int width, out int height, CancellationToken cancellationToken = default)
     {
         if (!TryParseP3(bytes, out width, out height, out var rgbPixels, cancellationToken))

@@ -268,35 +268,21 @@ public class ProgramTests
     [NotInParallel]
     public async Task RunAsync_ParseCommand_PietPlusPlus_WritesAsciiPietPlusPlusText(CancellationToken CancellationToken)
     {
-        // Red(index=3), White(index=1), Black(index=0), DarkCyan(index=13)
-        // ascii-piet++: row0 -> "3~|" (Red='3', White='~', EOL='|'), but trailing Black trimming applies per row
-        // row0: Red='3', White='~' → "3~|"
-        // row1: Black=' ', DarkCyan char = index 13 → 'w' ... wait, let me recalculate
-        // PietColor indices: Black=0, White=1, LightRed=2, Red=3, DarkRed=4, LightYellow=5, Yellow=6, DarkYellow=7,
-        //   LightGreen=8, Green=9, DarkGreen=10, LightCyan=11, Cyan=12, DarkCyan=13, LightBlue=14, Blue=15, DarkBlue=16,
-        //   LightMagenta=17, Magenta=18, DarkMagenta=19
-        // ascii-piet++ char for index 3 (Red): '0'+2 = '2'? No: '0'=1...'9'=10, so index 3 = '0'+2 = '2'
-        // Wait: 0='space', 1='0', 2='1', 3='2', 4='3', ... so Red(3) = '2', White(1) = '0'
-        // DarkCyan(13) = 11+'b'=12? No: 11='a', 12='b', 13='c'
-        // row0: Red(3)='2', White(1)='0' → "20|"
-        // row1: Black(0)=' ' (trimmed as trailing), DarkCyan(13)='c' → but Black is at x=0, DarkCyan at x=1
-        //   lastNonBlack = 1, so x=0 outputs ' ', x=1 outputs 'c' → " c|"
+        // Piet++ colors: index 3 (0,0,255) = '2', white 63 = '~',
+        // black 0 = ' ', index 13 (0,255,85) = 'c'.
         var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
         var writer = new StringWriter(new StringBuilder());
         try
         {
             WritePng(path, 2, 2, bitmap =>
             {
-                bitmap.SetPixel(0, 0, new SKColor(255, 0, 0));     // Red (index 3)
-                bitmap.SetPixel(1, 0, new SKColor(255, 255, 255)); // White (index 1)
-                bitmap.SetPixel(0, 1, new SKColor(0, 0, 0));       // Black (index 0)
-                bitmap.SetPixel(1, 1, new SKColor(0, 192, 192));   // DarkCyan (index 13)
+                bitmap.SetPixel(0, 0, new SKColor(0, 0, 255));
+                bitmap.SetPixel(1, 0, new SKColor(255, 255, 255));
+                bitmap.SetPixel(0, 1, new SKColor(0, 0, 0));
+                bitmap.SetPixel(1, 1, new SKColor(0, 255, 85));
             });
             await Assert.That(RunAsync(["parse", path, "--piet-plus-plus"], writer: writer, cancellationToken: CancellationToken)).IsEqualTo(0);
-            await Assert.That(writer.ToString())
-            // Each row ends with '|', no trailing newline
-                .EndsWith("|")
-                .And.DoesNotContain("\n").Because("ascii-piet++ output should not contain newlines");
+            await Assert.That(writer.ToString()).IsEqualTo("2~| c|");
         }
         catch (AssertionException)
         {
@@ -384,6 +370,221 @@ public class ProgramTests
         await Assert.That(writer.ToString())
             .EndsWith("|");
     }
+
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseInlineText_OutputImagePng_RoundTrips(CancellationToken CancellationToken)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            await Assert.That(RunAsync(
+                ["parse", "--ascii-piet-text", "l_ C", "--output-image", path, "--image-codel-size", "3"],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(File.Exists(path)).IsTrue();
+            using var writer = new StringWriter(new StringBuilder());
+            await Assert.That(RunAsync(
+                ["parse", path, "--codel-size", "3"], writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(writer.ToString()).IsEqualTo("l_ C");
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseInlineText_OutputImagePpm(CancellationToken CancellationToken)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.ppm");
+        try
+        {
+            await Assert.That(RunAsync(
+                ["parse", "--ascii-piet-text", "_", "--output-image", path],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(await File.ReadAllTextAsync(path, CancellationToken))
+                .StartsWith("P3\n10 10\n255\n");
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_RootOutputImage_FromInlineText(CancellationToken CancellationToken)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            await Assert.That(RunAsync(
+                ["--ascii-piet-text", "~|", "--piet-plus-plus", "--output-image", path],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            using var writer = new StringWriter(new StringBuilder());
+            await Assert.That(RunAsync(
+                ["parse", path, "--piet-plus-plus", "--codel-size", "10"],
+                writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(writer.ToString()).IsEqualTo("~|");
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParsePietPlusPlusTextFile_OutputImage(CancellationToken CancellationToken)
+    {
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.txt");
+        var imagePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            await File.WriteAllTextAsync(sourcePath, "20| c|", CancellationToken);
+            await Assert.That(RunAsync(
+                ["parse", sourcePath, "--piet-plus-plus", "--output-image", imagePath, "--image-codel-size", "1"],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            using var writer = new StringWriter(new StringBuilder());
+            await Assert.That(RunAsync(
+                ["parse", imagePath, "--piet-plus-plus"], writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(writer.ToString()).IsEqualTo("20| c|");
+        }
+        finally
+        {
+            if (File.Exists(sourcePath)) File.Delete(sourcePath);
+            if (File.Exists(imagePath)) File.Delete(imagePath);
+        }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseAsciiPietPlusPlusFile_OutputImage(CancellationToken CancellationToken)
+    {
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.appp");
+        var imagePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            await File.WriteAllTextAsync(sourcePath, "~|", CancellationToken);
+            await Assert.That(RunAsync(
+                ["parse", sourcePath, "--output-image", imagePath, "--image-codel-size", "1"],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(File.Exists(imagePath)).IsTrue();
+        }
+        finally
+        {
+            if (File.Exists(sourcePath)) File.Delete(sourcePath);
+            if (File.Exists(imagePath)) File.Delete(imagePath);
+        }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseImageAsPietPlusPlus_OutputImage_RejectsPietColors(CancellationToken CancellationToken)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        var imagePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            WritePng(path, 1, 1, bitmap => bitmap.SetPixel(0, 0, new SKColor(255, 192, 192)));
+            var threw = false;
+            try
+            {
+                var exitCode = await RunAsync(
+                    ["parse", path, "--piet-plus-plus", "--output-image", imagePath],
+                    cancellationToken: CancellationToken);
+                threw = exitCode != 0;
+            }
+            catch (InvalidDataException)
+            {
+                threw = true;
+            }
+            await Assert.That(threw).IsTrue();
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            if (File.Exists(imagePath)) File.Delete(imagePath);
+        }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseOutputImage_UnsupportedExtension_Throws(CancellationToken CancellationToken)
+    {
+        var threw = false;
+        try
+        {
+            var exitCode = await RunAsync(
+                ["parse", "--ascii-piet-text", "_", "--output-image", "out.bmp"],
+                cancellationToken: CancellationToken);
+            threw = exitCode != 0;
+        }
+        catch (ArgumentException)
+        {
+            threw = true;
+        }
+        await Assert.That(threw).IsTrue();
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task Run_ParseWithoutPathOrText_ReturnsNonZero()
+        => await Assert.That(Run(["parse"])).IsNotEqualTo(0);
+
+    [Test]
+    [NotInParallel]
+    public async Task Run_ParseWithPathAndText_ReturnsNonZero()
+    {
+        var path = FindFileInRepository("samples", "Generator.UseConsole", "samples", "no-op.png");
+        await Assert.That(Run(["parse", path, "--ascii-piet-text", "_"])).IsNotEqualTo(0);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task Run_RootAsciiPietAndOutputImage_ReturnsNonZero()
+        => await Assert.That(Run(
+            ["--ascii-piet-text", "_", "--ascii-piet", "--output-image", "out.png"]))
+            .IsNotEqualTo(0);
+
+    [Test]
+    [NotInParallel]
+    // The PNG bytes go to the real standard output stream.
+    public async Task RunAsync_ParseOutputImageDash_WritesPngToStdout(CancellationToken CancellationToken)
+        => await Assert.That(RunAsync(
+            ["parse", "--ascii-piet-text", "_", "--output-image", "-", "--image-codel-size", "1"],
+            cancellationToken: CancellationToken)).IsEqualTo(0);
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseWhitespaceOnlyText_OutputImage(CancellationToken CancellationToken)
+    {
+        // A single space is a valid black codel.
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            await Assert.That(RunAsync(
+                ["parse", "--ascii-piet-text", " ", "--output-image", path, "--image-codel-size", "1"],
+                cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(File.Exists(path)).IsTrue();
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_ParseAsciiPietPlusPlusFileWithoutFlag_WritesAsciiPietPlusPlus(CancellationToken CancellationToken)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.appp");
+        try
+        {
+            await File.WriteAllTextAsync(path, "~|", CancellationToken);
+            using var writer = new StringWriter(new StringBuilder());
+            await Assert.That(RunAsync(["parse", path], writer, cancellationToken: CancellationToken)).IsEqualTo(0);
+            await Assert.That(writer.ToString()).IsEqualTo("~|");
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_NonAsciiInlineText_ReturnsNonZero(CancellationToken CancellationToken)
+        => await Assert.That(RunAsync(
+            ["parse", "--ascii-piet-text", "\u3000"], cancellationToken: CancellationToken))
+            .IsNotEqualTo(0);
 
     static string FindFileInRepository(params string[] relativeParts)
     {

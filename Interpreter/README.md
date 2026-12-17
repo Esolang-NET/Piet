@@ -47,6 +47,23 @@ dotnet-piet parse path/to/program.png --piet-plus-plus
 dotnet-piet path/to/program.png --ascii-piet --piet-plus-plus
 ```
 
+To convert text back to an image (PNG, or PPM with a `.ppm` path;
+`-` writes PNG to standard output), use `--output-image` on the
+`parse` command or the root command. `--image-codel-size` sets the
+pixels per codel (default 10); `--codel-size` remains the sampling
+stride for image input:
+
+```bash
+dotnet-piet parse --ascii-piet-text "l_ C" --output-image program.png
+dotnet-piet parse program.txt --output-image program.ppm --image-codel-size 1
+dotnet-piet --ascii-piet-text "~|" --piet-plus-plus --output-image program.png
+```
+
+With `--piet-plus-plus`, `parse` interprets image colors as Piet++
+colors, so an image rendered from ascii-piet++ text parses back to
+the same text. The `colors` command shows each color's character,
+end-of-line marker, and exact `#RRGGBB` image color.
+
 To run an inline ascii-piet++ program directly:
 
 ```bash
