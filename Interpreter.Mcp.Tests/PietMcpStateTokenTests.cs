@@ -1,3 +1,4 @@
+using Esolang.Piet.Interpreter.Step;
 using Esolang.Piet.Processor;
 
 namespace Esolang.Piet.Interpreter.Mcp.Tests;
@@ -270,6 +271,11 @@ public class PietMcpStateTokenTests
             state: new string('2', PietMcpTools.MaxStateTokenLength + 1));
         await Assert.That(tooLong.Status).IsEqualTo("invalid_request");
         await Assert.That(tooLong.Error).Contains("maximum length");
+
+        var runTooLong = await PietMcpTools.RunAsync(
+            state: new string('2', PietMcpTools.MaxStateTokenLength + 1));
+        await Assert.That(runTooLong.Status).IsEqualTo("invalid_request");
+        await Assert.That(runTooLong.Error).Contains("maximum length");
     }
 
     // Fixed envelope-crafted tokens (valid CRC32, one zero payload

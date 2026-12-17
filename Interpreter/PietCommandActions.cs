@@ -1,4 +1,5 @@
 using Esolang.Interpreter;
+using Esolang.Piet.Interpreter.Step;
 using Esolang.Piet.Parser;
 using Esolang.Piet.Processor;
 using System.Text;
@@ -7,8 +8,28 @@ namespace Esolang.Piet.Interpreter;
 
 static class PietCommandActions
 {
-    public static async Task<int> RunAsync(string? path, string? asciiPietText, int codelSize, bool asciiPiet, bool pietPlusPlus, string? outputImage, int? imageCodelSize, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string? path, string? asciiPietText, int codelSize, bool asciiPiet, bool pietPlusPlus, string? outputImage, int? imageCodelSize, string? state, long? maxSteps, string? input, bool json, int? timeoutMs, long? maxOutputBytes, CancellationToken cancellationToken)
     {
+        // Any of the limited-form options switches the root command
+        // from console execution to the shared piet_run core
+        // (state-token resume, step/time/output bounds, --input
+        // text, --json result). Without them the behavior below is
+        // unchanged.
+        if (state is not null || maxSteps is not null
+            || input is not null || json || timeoutMs is not null
+            || maxOutputBytes is not null)
+        {
+            if (asciiPiet || outputImage is not null)
+                return PietStepCommandActions.WriteRunResult(
+                    PietStepEngine.InvalidRun(
+                        "--ascii-piet and --output-image cannot be combined with --state, --max-steps, --input, --json, --timeout-ms, or --max-output-bytes."),
+                    json);
+            return await PietStepCommandActions.RunLimitedAsync(
+                path, asciiPietText, codelSize, pietPlusPlus, state,
+                maxSteps, input, json, timeoutMs, maxOutputBytes,
+                cancellationToken);
+        }
+
         var (program, language) = LoadProgram(
             path, asciiPietText, codelSize, pietPlusPlus,
             interpretImageAsPietPlusPlus: outputImage is not null,
@@ -43,7 +64,7 @@ static class PietCommandActions
     // format (the program is parsed and executed as Piet), except
     // when rendering an image, where it also interprets the image
     // colors as Piet++ colors so the conversion round-trips.
-    static (PietProgram Program, LanguageType Language) LoadProgram(
+    internal static (PietProgram Program, LanguageType Language) LoadProgram(
         string? path,
         string? asciiPietText,
         int codelSize,

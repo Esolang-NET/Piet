@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Processor\Esolang.Piet.Processor.csproj" />
+    <ProjectReference Include="..\Interpreter.Step\Esolang.Piet.Interpreter.Step.csproj" />
   </ItemGroup>
 
   <ItemGroup>
