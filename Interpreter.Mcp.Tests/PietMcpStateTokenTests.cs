@@ -455,20 +455,55 @@ public class PietMcpStateTokenTests
     }
 
     [Test]
-    public async Task StepAsync_CraftedTokenPositionOutsideProgram_IsInvalid()
+    public async Task StepAsync_CraftedTokenDimensionsMismatch_IsInvalid()
     {
+        // The source parses wider than the token's stored
+        // dimensions: no issued token can disagree with itself
+        // this way (the converted text only trims trailing black).
         var resume = new PietResumeState(
-            999, 0, 0, 0, 7, new PietResumeStack([]));
+            0, 0, 0, 0, 7, new PietResumeStack([]));
         var token = PietStateToken.Encode(
             OutputCharProgram('A'), Esolang.Piet.Parser.LanguageType.Piet,
-            includeSource: true, resume, inputConsumed: 3, out _)!;
+            includeSource: true, resume, inputConsumed: 3,
+            inputClosed: false, width: 10, height: 2, out _)!;
 
         var result = await PietMcpTools.StepAsync(state: token, advanceSteps: 5);
         await Assert.That(result.Status).IsEqualTo("invalid_request");
-        await Assert.That(result.Error).Contains("position is outside");
+        await Assert.That(result.Error).Contains("dimensions do not match");
         await Assert.That(result.Steps).IsEqualTo(7);
         await Assert.That(result.InputConsumed).IsEqualTo(3);
         await Assert.That(result.RequestedSteps).IsEqualTo(12);
+
+        var runResult = await PietMcpTools.RunAsync(state: token);
+        await Assert.That(runResult.Status).IsEqualTo("invalid_request");
+        await Assert.That(runResult.Error).Contains("dimensions do not match");
+        await Assert.That(runResult.Steps).IsEqualTo(7);
+        await Assert.That(runResult.InputConsumed).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task StepAsync_TokenDimensionsPadTrimmedSource()
+    {
+        // A token issued elsewhere (for example by the CLI from an
+        // image) stores the converted text plus the program
+        // dimensions: the text trims trailing black columns, and
+        // resuming pads them back, so a position in the padded
+        // black area is inside the program.
+        var resume = new PietResumeState(
+            99, 4, 0, 0, 7, new PietResumeStack([]));
+        var token = PietStateToken.Encode(
+            OutputCharProgram('A'), Esolang.Piet.Parser.LanguageType.Piet,
+            includeSource: true, resume, inputConsumed: 3,
+            inputClosed: false, width: 100, height: 5, out _)!;
+
+        var observed = await PietMcpTools.StepAsync(
+            state: token, advanceSteps: 0);
+        await Assert.That(observed.Status).IsEqualTo("paused");
+        await Assert.That(observed.State!.Position.X).IsEqualTo(99);
+        await Assert.That(observed.State.Position.Y).IsEqualTo(4);
+        await Assert.That(observed.State.BlockColor).IsEqualTo("black");
+        await Assert.That(observed.Steps).IsEqualTo(7);
+        await Assert.That(observed.InputConsumed).IsEqualTo(3);
     }
 
     [Test]
@@ -478,7 +513,8 @@ public class PietMcpStateTokenTests
             0, 0, 0, 0, 7, new PietResumeStack([]));
         var token = PietStateToken.Encode(
             "xyz", Esolang.Piet.Parser.LanguageType.Piet,
-            includeSource: true, resume, inputConsumed: 3, out _)!;
+            includeSource: true, resume, inputConsumed: 3,
+            inputClosed: false, width: 10, height: 10, out _)!;
 
         var result = await PietMcpTools.StepAsync(state: token);
         await Assert.That(result.Status).IsEqualTo("parse_error");
@@ -503,7 +539,8 @@ public class PietMcpStateTokenTests
             0, 0, 0, 0, 0, new PietResumeStack([]));
         var token = PietStateToken.Encode(
             source, Esolang.Piet.Parser.LanguageType.Piet,
-            includeSource: true, resume, inputConsumed: 0, out _)!;
+            includeSource: true, resume, inputConsumed: 0,
+            inputClosed: false, width: 1000, height: 1000, out _)!;
         var resumed = await PietMcpTools.StepAsync(state: token);
         await Assert.That(resumed.Status).IsEqualTo("invalid_request");
         await Assert.That(resumed.Error).Contains("expands to more than");
@@ -577,7 +614,8 @@ public class PietMcpStateTokenTests
                 System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone(),
                 1, 0, true),
             "s", pietPlusPlus: true,
-            includeStateSource: true, inputConsumed: 0);
+            includeStateSource: true, inputConsumed: 0,
+            inputClosed: false, width: 1, height: 1);
         await Assert.That(token).IsNull();
         await Assert.That(reason).Contains("too large");
 
@@ -593,7 +631,8 @@ public class PietMcpStateTokenTests
             context,
             Snapshot(0, PietStateToken.MaxParentDepth + 1),
             "s", pietPlusPlus: true,
-            includeStateSource: true, inputConsumed: 0);
+            includeStateSource: true, inputConsumed: 0,
+            inputClosed: false, width: 1, height: 1);
         await Assert.That(parentToken).IsNull();
         await Assert.That(parentReason).Contains("too large");
 
@@ -601,9 +640,440 @@ public class PietMcpStateTokenTests
             context,
             Snapshot(PietStateToken.MaxStackElements + 1L, 0),
             "s", pietPlusPlus: false,
-            includeStateSource: true, inputConsumed: 0);
+            includeStateSource: true, inputConsumed: 0,
+            inputClosed: false, width: 1, height: 1);
         await Assert.That(stackToken).IsNull();
         await Assert.That(stackReason).Contains("too large");
+
+        // The core issuance path (piet_run, no display snapshot)
+        // pre-checks the actual stack depth the same way, without
+        // copying the over-limit stack.
+        var hugeContext = new PietContext(
+            program, Esolang.Piet.Parser.LanguageType.Piet,
+            new PietResumeState(0, 0, 0, 0, 0,
+                new PietResumeStack(
+                [
+                    .. Enumerable.Range(
+                        0, PietStateToken.MaxStackElements + 1)
+                        .Select(static _ => new PietResumeValue(1)),
+                ])));
+        var (hugeToken, hugeReason) = PietMcpTools.IssueStateToken(
+            hugeContext, Snapshot(0, 0), "s", pietPlusPlus: false,
+            includeStateSource: true, inputConsumed: 0,
+            inputClosed: false, width: 1, height: 1);
+        await Assert.That(hugeToken).IsNull();
+        await Assert.That(hugeReason).Contains("too large");
+    }
+
+    [Test]
+    public async Task StepAsync_InputClosedPersistsAcrossResume()
+    {
+        // Pause after declaring the input closed; resuming without
+        // repeating inputClosed must keep EOF behavior, and
+        // appending input must be rejected.
+        var source = Program((InChar, 1), (InChar, 1), (OutChar, 1));
+        var paused = await PietMcpTools.StepAsync(
+            source, input: "A", steps: 1, inputClosed: true);
+        await Assert.That(paused.Status).IsEqualTo("paused");
+        await Assert.That(paused.InputConsumed).IsEqualTo(1);
+        await Assert.That(paused.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.StepAsync(
+            state: paused.StateToken, advanceSteps: 10);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("A");
+        await Assert.That(completed.Steps).IsEqualTo(3);
+        await Assert.That(completed.InputConsumed).IsEqualTo(1);
+
+        var appended = await PietMcpTools.StepAsync(
+            state: paused.StateToken, input: "B", advanceSteps: 10);
+        await Assert.That(appended.Status).IsEqualTo("invalid_request");
+        await Assert.That(appended.Error).Contains("inputClosed");
+        await Assert.That(appended.Steps).IsEqualTo(1);
+        await Assert.That(appended.RequestedSteps).IsEqualTo(11);
+        await Assert.That(appended.InputConsumed).IsEqualTo(1);
+        await Assert.That(appended.StateToken).IsNull();
+
+        // Observing the resumed state reissues a token that is
+        // still closed.
+        var observed = await PietMcpTools.StepAsync(
+            state: paused.StateToken, advanceSteps: 0);
+        await Assert.That(observed.Status).IsEqualTo("paused");
+        var appendedAgain = await PietMcpTools.StepAsync(
+            state: observed.StateToken, input: "B", advanceSteps: 10);
+        await Assert.That(appendedAgain.Status)
+            .IsEqualTo("invalid_request");
+        await Assert.That(appendedAgain.Error).Contains("inputClosed");
+    }
+
+    [Test]
+    public async Task RunAsync_StepZeroInitialToken_RunsToCompletion()
+    {
+        // The flow the state argument exists for: take an initial
+        // token with piet_step steps=0, then execute it with
+        // piet_run without passing the source again.
+        var initial = await PietMcpTools.StepAsync(
+            OutputCharProgram('A'), steps: 0);
+        await Assert.That(initial.Status).IsEqualTo("paused");
+        await Assert.That(initial.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.RunAsync(
+            state: initial.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("A");
+        await Assert.That(completed.Steps).IsEqualTo(2);
+        await Assert.That(completed.InputConsumed).IsEqualTo(0);
+        await Assert.That(completed.StateToken).IsNull();
+        await Assert.That(completed.StateTokenUnavailableReason).IsNull();
+    }
+
+    [Test]
+    public async Task RunAsync_StepLimitToken_ResumeContinuesWithIncrement()
+    {
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 'B'), (OutChar, 1));
+        var limited = await PietMcpTools.RunAsync(source, maxSteps: 2);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.OutputText).IsEqualTo("A");
+        await Assert.That(limited.Steps).IsEqualTo(2);
+        await Assert.That(limited.StateToken).IsNotNull();
+        await Assert.That(limited.StateTokenUnavailableReason).IsNull();
+
+        // maxSteps is this call's additional budget; outputText is
+        // only the increment and steps stay cumulative.
+        var completed = await PietMcpTools.RunAsync(
+            state: limited.StateToken, maxSteps: 10);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.Steps).IsEqualTo(4);
+        await Assert.That(completed.StateToken).IsNull();
+
+        // piet_run declares the input complete, so its token is
+        // issued with inputClosed and rejects appended input in
+        // both tools.
+        var appendedRun = await PietMcpTools.RunAsync(
+            state: limited.StateToken, input: "x");
+        await Assert.That(appendedRun.Status)
+            .IsEqualTo("invalid_request");
+        await Assert.That(appendedRun.Error).Contains("inputClosed");
+        await Assert.That(appendedRun.Steps).IsEqualTo(2);
+        var appendedStep = await PietMcpTools.StepAsync(
+            state: limited.StateToken, input: "x", advanceSteps: 10);
+        await Assert.That(appendedStep.Status)
+            .IsEqualTo("invalid_request");
+        await Assert.That(appendedStep.Error).Contains("inputClosed");
+    }
+
+    [Test]
+    public async Task RunAsync_ResumeAppendsInputBeyondConsumed()
+    {
+        var source = Program((InChar, 1), (InChar, 1), (OutChar, 1));
+        var waiting = await PietMcpTools.StepAsync(source, input: "A");
+        await Assert.That(waiting.Status).IsEqualTo("waiting_input");
+        await Assert.That(waiting.InputConsumed).IsEqualTo(1);
+
+        var completed = await PietMcpTools.RunAsync(
+            state: waiting.StateToken, input: "B");
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.Steps).IsEqualTo(3);
+        await Assert.That(completed.InputConsumed).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task RunAsync_HashOnlyToken_RequiresMatchingSource()
+    {
+        var source = OutputCharProgram('A');
+        var paused = await PietMcpTools.StepAsync(
+            source, steps: 1, includeStateSource: false);
+        await Assert.That(paused.StateToken).IsNotNull();
+
+        var noSource = await PietMcpTools.RunAsync(state: paused.StateToken);
+        await Assert.That(noSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(noSource.Error).Contains("source is required");
+        await Assert.That(noSource.Steps).IsEqualTo(1);
+        await Assert.That(noSource.StateToken).IsNull();
+
+        var wrongSource = await PietMcpTools.RunAsync(
+            OutputCharProgram('B'), state: paused.StateToken);
+        await Assert.That(wrongSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(wrongSource.Error).Contains("source hash");
+
+        var wrongFormat = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", state: paused.StateToken);
+        await Assert.That(wrongFormat.Status).IsEqualTo("invalid_request");
+        await Assert.That(wrongFormat.Error).Contains("format does not match");
+
+        var completed = await PietMcpTools.RunAsync(
+            source, state: paused.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("A");
+        await Assert.That(completed.Steps).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task RunAsync_EmbeddedToken_SourceAndFormatMustMatch()
+    {
+        var source = OutputCharProgram('A');
+        var paused = await PietMcpTools.StepAsync(source, steps: 1);
+
+        var wrongSource = await PietMcpTools.RunAsync(
+            OutputCharProgram('B'), state: paused.StateToken);
+        await Assert.That(wrongSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(wrongSource.Error).Contains("embedded");
+
+        var wrongFormat = await PietMcpTools.RunAsync(
+            format: "ascii-piet++", state: paused.StateToken);
+        await Assert.That(wrongFormat.Status).IsEqualTo("invalid_request");
+        await Assert.That(wrongFormat.Error).Contains("format does not match");
+
+        var completed = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet", state: paused.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("A");
+    }
+
+    [Test]
+    public async Task RunAsync_NoSourceNoStateAndGarbageToken_AreInvalid()
+    {
+        var noSource = await PietMcpTools.RunAsync();
+        await Assert.That(noSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(noSource.Error).Contains("source is required");
+        await Assert.That(noSource.StateToken).IsNull();
+
+        var garbage = await PietMcpTools.RunAsync(state: "hello");
+        await Assert.That(garbage.Status).IsEqualTo("invalid_request");
+        await Assert.That(garbage.Steps).IsEqualTo(0);
+        await Assert.That(garbage.StateToken).IsNull();
+
+        var badFormat = await PietMcpTools.RunAsync(
+            OutputCharProgram('A'), format: "png", state: "abc");
+        await Assert.That(badFormat.Status).IsEqualTo("invalid_request");
+        await Assert.That(badFormat.Error).Contains("format must be");
+
+        var longSource = await PietMcpTools.RunAsync(
+            new string('a', PietMcpTools.MaxSourceLength + 1), state: "abc");
+        await Assert.That(longSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(longSource.Error).Contains("source must be at most");
+
+        var longInput = await PietMcpTools.RunAsync(
+            state: "abc", input: new string('x', PietMcpTools.MaxInputLength + 1));
+        await Assert.That(longInput.Status).IsEqualTo("invalid_request");
+        await Assert.That(longInput.Error).Contains("input must be at most");
+    }
+
+    [Test]
+    public async Task RunAsync_OutputLimitIssuesNoTokenWithReason()
+    {
+        // outputText keeps the fitting prefix of the incomplete
+        // step's output, so a boundary token would duplicate it on
+        // resume; the reason points at piet_step instead.
+        var limited = await PietMcpTools.RunAsync(
+            Program((Push, 42), (OutInt, 1)), maxOutputBytes: 1);
+        await Assert.That(limited.Status).IsEqualTo("output_limit");
+        await Assert.That(limited.OutputText).IsEqualTo("4");
+        await Assert.That(limited.Truncated).IsTrue();
+        await Assert.That(limited.StateToken).IsNull();
+        await Assert.That(limited.StateTokenUnavailableReason)
+            .Contains("output_limit");
+        await Assert.That(limited.StateTokenUnavailableReason)
+            .Contains("piet_step");
+    }
+
+    [Test]
+    public async Task RunAsync_RuntimeErrorToken_RetriesSameStep()
+    {
+        var source = Program((InInt, 1), (InInt, 1), (6, 1), (OutInt, 1));
+        var failed = await PietMcpTools.RunAsync(
+            source, input: "-2147483648\n-1\n");
+        await Assert.That(failed.Status).IsEqualTo("runtime_error");
+        await Assert.That(failed.Steps).IsEqualTo(2);
+        await Assert.That(failed.InputConsumed).IsEqualTo(15);
+        await Assert.That(failed.StateToken).IsNotNull();
+
+        var retried = await PietMcpTools.RunAsync(state: failed.StateToken);
+        await Assert.That(retried.Status).IsEqualTo("runtime_error");
+        await Assert.That(retried.Steps).IsEqualTo(2);
+        await Assert.That(retried.InputConsumed).IsEqualTo(15);
+        await Assert.That(retried.StateToken).IsNotNull();
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task RunAsync_TimeoutToken_ResumeAdvances()
+    {
+        var timedOut = await PietMcpTools.RunAsync(
+            "lNkJ", timeoutMs: 300, maxSteps: PietMcpTools.MaxStepsCap);
+        await Assert.That(timedOut.Status).IsEqualTo("timeout");
+        await Assert.That(timedOut.StateToken).IsNotNull();
+
+        var limited = await PietMcpTools.RunAsync(
+            state: timedOut.StateToken, maxSteps: 10, timeoutMs: 30_000);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.Steps).IsEqualTo(timedOut.Steps + 10);
+        await Assert.That(limited.StateToken).IsNotNull();
+    }
+
+    [Test]
+    public async Task RunAsync_IncludeStateSourceInheritsTokenForm()
+    {
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 'B'), (OutChar, 1));
+        var limited = await PietMcpTools.RunAsync(
+            source, maxSteps: 1, includeStateSource: false);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.StateToken).IsNotNull();
+
+        var noSource = await PietMcpTools.RunAsync(state: limited.StateToken);
+        await Assert.That(noSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(noSource.Error).Contains("source is required");
+
+        // Resuming without repeating includeStateSource keeps the
+        // issued token hash-only.
+        var advanced = await PietMcpTools.RunAsync(
+            source, state: limited.StateToken, maxSteps: 2);
+        await Assert.That(advanced.Status).IsEqualTo("step_limit");
+        await Assert.That(advanced.OutputText).IsEqualTo("A");
+        await Assert.That(advanced.Steps).IsEqualTo(3);
+        await Assert.That(advanced.StateToken).IsNotNull();
+
+        var stillNoSource = await PietMcpTools.RunAsync(
+            state: advanced.StateToken);
+        await Assert.That(stillNoSource.Status)
+            .IsEqualTo("invalid_request");
+        await Assert.That(stillNoSource.Error)
+            .Contains("source is required");
+
+        var completed = await PietMcpTools.RunAsync(
+            source, state: advanced.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.Steps).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task RunCore_TimeoutDuringTokenDecode_ReportsTimeout()
+    {
+        var paused = await PietMcpTools.StepAsync(
+            OutputCharProgram('A'), steps: 1);
+        var result = await PietMcpTools.RunCore(
+            source: null, formatPietPlusPlus: null, input: string.Empty,
+            maxSteps: PietMcpTools.DefaultMaxSteps,
+            timeoutMs: PietMcpTools.DefaultTimeoutMs,
+            maxOutputBytes: PietMcpTools.DefaultMaxOutputBytes,
+            state: paused.StateToken, includeStateSource: null,
+            cancellationToken: CancellationToken.None,
+            timeoutTokenOverride: new CancellationToken(canceled: true));
+
+        await Assert.That(result.Status).IsEqualTo("timeout");
+        await Assert.That(result.Steps).IsEqualTo(0);
+        await Assert.That(result.StateToken).IsNull();
+        await Assert.That(result.StateTokenUnavailableReason).IsNull();
+    }
+
+    [Test]
+    public async Task RunAsync_StepLimitWithUnconsumedInput_TokenStaysOpen()
+    {
+        // piet_run declares its input complete for the call, but a
+        // token stopped before consuming it all must stay open:
+        // the token does not retain the unconsumed remainder, so
+        // the caller re-supplies it when resuming.
+        var source = Program((Push, 'A'), (OutChar, 1), (InChar, 1), (OutChar, 1));
+        var limited = await PietMcpTools.RunAsync(
+            source, input: "B", maxSteps: 2);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.OutputText).IsEqualTo("A");
+        await Assert.That(limited.InputConsumed).IsEqualTo(0);
+        await Assert.That(limited.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.RunAsync(
+            state: limited.StateToken, input: "B");
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.InputConsumed).IsEqualTo(1);
+        await Assert.That(completed.Steps).IsEqualTo(4);
+    }
+
+
+    [Test]
+    public async Task StepAsync_InputClosedWithUnconsumedInput_TokenStaysOpen()
+    {
+        // Declaring the input complete while part of it is still
+        // unconsumed at the stop point must not lose the remainder:
+        // the token stays open, the remainder is re-supplied on
+        // resume, and the declaration is stored once it is consumed.
+        var source = Program((InChar, 1), (InChar, 1), (OutChar, 1));
+        var paused = await PietMcpTools.StepAsync(
+            source, input: "AB", steps: 1, inputClosed: true);
+        await Assert.That(paused.Status).IsEqualTo("paused");
+        await Assert.That(paused.InputConsumed).IsEqualTo(1);
+        await Assert.That(paused.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.StepAsync(
+            state: paused.StateToken, input: "B", advanceSteps: 10,
+            inputClosed: true);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.InputConsumed).IsEqualTo(2);
+
+        // The same holds when observing the initial state.
+        var initial = await PietMcpTools.StepAsync(
+            source, input: "AB", steps: 0, inputClosed: true);
+        await Assert.That(initial.Status).IsEqualTo("paused");
+        var fromInitial = await PietMcpTools.StepAsync(
+            state: initial.StateToken, input: "AB", advanceSteps: 10,
+            inputClosed: true);
+        await Assert.That(fromInitial.Status).IsEqualTo("completed");
+        await Assert.That(fromInitial.OutputText).IsEqualTo("B");
+    }
+
+    [Test]
+    public async Task RunAsync_ResumeOutputLimit_IncrementAndNoToken()
+    {
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 42), (OutInt, 1));
+        var limited = await PietMcpTools.RunAsync(source, maxSteps: 2);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.StateToken).IsNotNull();
+
+        var outputLimited = await PietMcpTools.RunAsync(
+            state: limited.StateToken, maxOutputBytes: 2);
+        await Assert.That(outputLimited.Status).IsEqualTo("output_limit");
+        await Assert.That(outputLimited.OutputText).IsEqualTo("42");
+        await Assert.That(outputLimited.Truncated).IsTrue();
+        await Assert.That(outputLimited.Steps).IsEqualTo(3);
+        await Assert.That(outputLimited.StateToken).IsNull();
+        await Assert.That(outputLimited.StateTokenUnavailableReason)
+            .Contains("output_limit");
+    }
+
+    [Test]
+    public async Task RunToken_StepResumeContinues()
+    {
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 'B'), (OutChar, 1));
+        var limited = await PietMcpTools.RunAsync(source, maxSteps: 2);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.StepAsync(
+            state: limited.StateToken, advanceSteps: 10);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
+        await Assert.That(completed.Steps).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task RunAsync_PietPlusPlusTokenResume()
+    {
+        // push 65, out-char in Piet++ command numbering.
+        var source = PietPlusPlusProgram((4, 'A'), (26, 1));
+        var limited = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", maxSteps: 1);
+        await Assert.That(limited.Status).IsEqualTo("step_limit");
+        await Assert.That(limited.StateToken).IsNotNull();
+
+        var completed = await PietMcpTools.RunAsync(
+            state: limited.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("A");
+        await Assert.That(completed.Steps).IsEqualTo(2);
     }
 
 }

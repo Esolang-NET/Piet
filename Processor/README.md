@@ -126,11 +126,27 @@ Piet.
 
 The same state also serializes to an opaque state-token string with
 `PietStateToken.Encode` / `PietStateToken.Decode`: the full state
-plus the source (or only its SHA-256 hash), compressed (smallest of
-none/Deflate/Brotli) and base58-encoded, so execution can be handed
-off between calls, processes, or tools — the MCP server's `piet_step`
-and the CLI share this form. Decoding validates the token (format
-version, language, checksum, size and stack-structure limits) and
+plus the source (or only its SHA-256 hash), the cumulative input
+count, whether the input was declared complete (`inputClosed`), and
+the program dimensions, compressed (smallest of none/Deflate/Brotli)
+and base58-encoded, so execution can be handed off between calls,
+processes, or tools — the MCP server's `piet_step`/`piet_run` and the
+CLI share this form. The stored source is always converted
+ascii-piet/ascii-piet++ text plus the dimensions, never the original
+form or a codel size: `PietStateToken.FormatSource` converts a parsed
+program to that text (all-black Piet++ rows get a black codel so
+re-parsing keeps them), the `Encode(PietProgram, ...)` overload
+issues a token directly from a parsed program, and
+`PietStateToken.RestoreProgram` parses the converted text back and
+pads it with black codels to the stored dimensions, restoring the
+trailing black columns the text trims (`PietStateToken.ExpandProgram`
+is the padding step on its own, for hosts that already parsed the
+text). A host that already receives ascii-piet/ascii-piet++ text (the
+MCP server) stores that text as supplied instead of canonicalizing
+it; either way the exact stored text is what the source hash binds. The `inputClosed` declaration
+is part of the token state: resuming keeps the input closed and must
+not append more input. Decoding validates the token (format version,
+language, checksum, size, dimension, and stack-structure limits) and
 rejects corruption, version mismatch, language mismatch, and limit
 excess with distinct `PietStateTokenException` messages. Issuance is
 given up with a reason for a self-containing stack or an over-limit

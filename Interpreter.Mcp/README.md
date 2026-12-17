@@ -37,13 +37,19 @@ arguments. Point your MCP client at it, for example:
 
 | Tool | Description |
 | --- | --- |
-| `piet_run` | Run a Piet program once from ascii-piet text source and return its output. |
+| `piet_run` | Run a Piet program from ascii-piet text source and return its output, or resume from a state token under a step limit. |
 | `piet_step` | Execute a Piet program up to a step count and return the interpreter state at that point, for debugging; resume incrementally from a state token or re-execute from the start. |
 
 `piet_run` is one-shot: input is supplied up front and there is no session
 state or interactive I/O. Source is text only (image input is not supported),
 one character per codel: `ascii-piet` format runs standard Piet, and
-`ascii-piet++` format runs the Piet++ language.
+`ascii-piet++` format runs the Piet++ language. Alternatively, pass a
+previous result's `stateToken` as `state` to resume incrementally from that
+state without re-executing (and without passing the source again when the
+token embeds it) — for example, take an initial token with `piet_step`
+`steps: 0` and then execute it with `piet_run` under a step limit. Tokens
+are shared between `piet_run` and `piet_step`; see
+[Debugging with `piet_step`](#debugging-with-piet_step) for the token form.
 
 Input semantics follow the `dotnet-piet` console interpreter: character input
 consumes one character from `input`, number input consumes one line and parses
@@ -54,12 +60,14 @@ characters outside the Basic Multilingual Plane do not round-trip.
 
 | Parameter | Default | Server-side cap | Meaning |
 | --- | --- | --- | --- |
-| `source` | (required) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel |
-| `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++) |
-| `input` | none | 65,536 characters | Input text for character/number input |
-| `maxSteps` | 10,000,000 | 100,000,000 | Maximum executed steps (see below) |
-| `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing |
+| `source` | (see below) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel; required unless resuming from a source-embedding token |
+| `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++); when resuming, omit to take it from the token |
+| `input` | none | 65,536 characters | Input text: in full from the start, appended part only when resuming |
+| `maxSteps` | 10,000,000 | 100,000,000 | Step budget for this call: from the start, or additional steps when resuming (see below) |
+| `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing and state token decoding |
 | `maxOutputBytes` | 65,536 | 1,048,576 | Maximum output bytes returned (UTF-8 bytes) |
+| `state` | none | 1,000,000 characters | State token from a previous `piet_run`/`piet_step` result to resume from |
+| `includeStateSource` | `true` (inherits the token's form when resuming) | - | Embed the source in the issued token; `false` embeds only its hash |
 
 Execution is bounded by step count, time, and output size. One step is one
 successful move of the interpreter to the next color block: a color
@@ -74,11 +82,35 @@ widest row: without it, a short source with one long row and many short rows
 would expand to a far larger rectangle than its length suggests. It is
 aligned with the source character cap.
 
+When resuming, `input` is only the appended part beyond the cumulative
+`inputConsumed` (re-supply any unconsumed remainder, such as a partial number
+line, which is not retained), `outputText` contains only this call's output
+increment, and `steps`/`inputConsumed` stay cumulative; `maxSteps` is this
+call's additional step budget on top of the token's cumulative steps. A
+hash-only token requires passing the same `source` again, and a `source` or
+`format` that does not match the token is `invalid_request`. Input given to
+`piet_run` is always declared complete for that call (reads past the end push
+nothing, as above): a token issued by `piet_run` stores `inputClosed` once
+the supplied input was fully consumed and then cannot take appended input,
+while a token stopped with input still unconsumed stays open so the
+remainder beyond `inputConsumed` can be re-supplied when resuming. Resuming
+a token already issued with `inputClosed` rejects appended input; use
+`piet_step` to keep the input open across a `waiting_input` stop.
+
 The structured result contains `status` (`completed`, `step_limit`,
 `timeout`, `output_limit`, `invalid_request`, `parse_error`, or
 `runtime_error` — always check this field for the outcome), `outputText`,
-`steps` (executed step count; equals the effective step limit when the status is
-`step_limit`), `truncated`, and `error`.
+`steps` (cumulative completed step count; on `step_limit` it equals the
+resumed token's steps plus the effective `maxSteps` budget), `truncated`,
+`error`, `inputConsumed` (cumulative), `stateToken`, and
+`stateTokenUnavailableReason`. A `step_limit`, `timeout`, or `runtime_error`
+stop carries a fresh `stateToken` to continue from that point (unless
+issuance was given up, when `stateTokenUnavailableReason` says why);
+`completed` results carry no token, and neither do `output_limit` results —
+their `outputText` already contains a prefix of the incomplete step's output,
+which a boundary token would duplicate on resume, so the reason points at
+re-running with a larger `maxOutputBytes` or using `piet_step`, whose
+`output_limit` token is resumable.
 
 ## Debugging with `piet_step`
 
@@ -110,7 +142,8 @@ Every result that stops at a resumable state (`paused`,
 `waiting_input`, `timeout`, `output_limit`, `runtime_error`) carries a
 fresh `stateToken`: an opaque, compressed, base58-encoded string
 capturing the full interpreter state (position, dp/cc, stack including
-Piet++ parent stacks, cumulative steps and input count). It is a
+Piet++ parent stacks, cumulative steps and input count, whether the input
+was declared complete, and the program dimensions). It is a
 machine hand-off string, not human-readable state; the `state` field
 remains the readable form. `completed`, `invalid_request`, and
 `parse_error` results carry no token. Issuance can also be given up —
@@ -122,12 +155,17 @@ advances past such states. Token issuance runs after execution stops
 bounded by the issuance size caps rather than `timeoutMs`.
 
 By default the token embeds the source and format, so resuming needs
-neither `source` nor `format`. With `includeStateSource: false` the
-token embeds only a hash of the source and format (the first 16 bytes
-of SHA-256 over the format name and source text), which keeps tokens
-small for large sources; resuming then requires passing the same
-`source` again. A `source` or `format` passed when resuming must match
-the token either way.
+neither `source` nor `format`. The embedded source is ascii-piet/ascii-piet++
+text plus the program dimensions (never an original image form or codel
+size): tokens issued here store the supplied text as-is, while a token
+issued elsewhere from an image stores its converted text and resumes with
+its trailing black columns padded back to the stored dimensions. With
+`includeStateSource: false` the token embeds only a hash of the source and
+format (the first 16 bytes of SHA-256 over the format name and source text),
+which keeps tokens small for large sources; resuming then requires passing
+the same `source` again. A `source` or `format` passed when resuming must
+match the token either way. The same token can be passed to `piet_run`'s
+`state` argument to continue under a step limit instead.
 
 Tokens are validated when decoded — format version, language (a
 Brainfuck or Funge token is rejected by name), checksum, size caps
@@ -160,7 +198,14 @@ complete that partial line by appending the rest of it and a newline
 when re-executing, or re-supply the whole line when resuming, because
 unconsumed input is not retained by the server or the token. Only with
 `inputClosed: true` do reads past the end push nothing (and an
-unterminated final number line is read as-is), as in `piet_run`.
+unterminated final number line is read as-is), as in `piet_run`. The
+declaration is stored in the issued token once the supplied input was fully
+consumed: resuming then keeps it closed without repeating `inputClosed`,
+and appending more input to that token is `invalid_request`. While supplied
+input is still unconsumed at the stop point, the token stays open so the
+remainder beyond `inputConsumed` can be re-supplied when resuming (declare
+`inputClosed` again there to close it); passing `inputClosed: false` when
+resuming a closed token does not reopen it.
 Character I/O is BMP-only, as in `piet_run`.
 
 The result contains `status` (`paused` when the requested step count

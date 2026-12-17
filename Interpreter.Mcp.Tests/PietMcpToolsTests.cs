@@ -443,10 +443,11 @@ public class PietMcpToolsTests
         // The source is unparseable, so a parser that stopped
         // checking the token would report parse_error, not timeout.
         var result = await PietMcpTools.RunCore(
-            "!", pietPlusPlus: false, input: string.Empty,
+            "!", formatPietPlusPlus: false, input: string.Empty,
             maxSteps: PietMcpTools.DefaultMaxSteps,
             timeoutMs: PietMcpTools.DefaultTimeoutMs,
             maxOutputBytes: PietMcpTools.DefaultMaxOutputBytes,
+            state: null, includeStateSource: null,
             cancellationToken: CancellationToken.None,
             timeoutTokenOverride: new CancellationToken(canceled: true));
 
@@ -1061,6 +1062,10 @@ public class PietMcpToolsTests
             await Assert.That(outputSchema).Contains("steps");
             await Assert.That(outputSchema).Contains("output_limit");
             await Assert.That(outputSchema).Contains("parse_error");
+            await Assert.That(outputSchema).Contains("inputConsumed");
+            await Assert.That(outputSchema).Contains("stateToken");
+            await Assert.That(outputSchema)
+                .Contains("stateTokenUnavailableReason");
 
             var callResult = await client.CallToolAsync(
                 "piet_run",
@@ -1136,6 +1141,26 @@ public class PietMcpToolsTests
             await Assert.That(resumedStructured.GetProperty("steps").GetInt64())
                 .IsEqualTo(2);
             await Assert.That(resumedStructured.GetProperty("stateToken")
+                .ValueKind).IsEqualTo(JsonValueKind.Null);
+
+            // The same token also resumes through piet_run, without
+            // passing the source again.
+            var runResumedResult = await client.CallToolAsync(
+                "piet_run",
+                new Dictionary<string, object?>
+                {
+                    ["state"] = pausedToken,
+                },
+                cancellationToken: cancellation.Token);
+            var runResumedStructured = runResumedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(runResumedStructured.GetProperty("status")
+                .GetString()).IsEqualTo("completed");
+            await Assert.That(runResumedStructured.GetProperty("outputText")
+                .GetString()).IsEqualTo("A");
+            await Assert.That(runResumedStructured.GetProperty("steps")
+                .GetInt64()).IsEqualTo(2);
+            await Assert.That(runResumedStructured.GetProperty("stateToken")
                 .ValueKind).IsEqualTo(JsonValueKind.Null);
 
             // A tampered token is rejected as invalid_request, with
