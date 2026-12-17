@@ -28,6 +28,19 @@ For detailed Generator signatures, patterns, and source specification (including
 
 - [Generator README](./Generator/README.md)
 
+The generated runtime is intentionally narrower than the
+Processor/CLI/MCP surfaces: a compile-time-embedded program sits
+inside the application's own trust boundary, so generated methods
+have no step counting or step limit, no step events, no state
+capture or state tokens, and no resource limits, and their state
+is observable only through `ILogger` `Trace` logs (Piet color
+transitions only). For bounded execution, state inspection, or
+resuming from a state token, use `Esolang.Piet.Processor`,
+`dotnet-piet step`, or the MCP `piet_step`/`piet_run` tools. See
+[Generated runtime scope](./Generator/README.md#generated-runtime-scope)
+for the full list, including the output/cancellation semantic
+differences.
+
 ### Generator Signatures
 
 | Attribute Argument | `partial` Method Parameters (Input) | `partial` Method Return Types (Output) |
@@ -61,7 +74,7 @@ dotnet tool install -g dotnet-piet-mcp
 | Generate C# methods from Piet/Piet++ at compile time | Esolang.Piet.Generator |
 | Parse source into a Piet program | Esolang.Piet.Parser |
 | Execute Piet/Piet++ in-process | Esolang.Piet.Processor |
-| Run Piet/Piet++ from CLI | dotnet-piet |
+| Run Piet/Piet++ from CLI (including `step` debugging and state-token resume) | dotnet-piet |
 | Run Piet/Piet++ from AI agents (MCP) | dotnet-piet-mcp |
 
 ## Piet++ Formats

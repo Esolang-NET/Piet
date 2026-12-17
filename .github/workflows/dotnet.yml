@@ -302,6 +302,7 @@ jobs:
       #     --require-assembly Esolang.Piet.Parser \
       #     --require-assembly Esolang.Piet.Processor \
       #     --require-assembly Esolang.Piet.Generator \
+      #     --require-assembly Esolang.Piet.Interpreter.Step \
       #     --require-assembly dotnet-piet \
       #     --require-assembly dotnet-piet-mcp \
       #     TestResults/*.cobertura.xml
@@ -337,6 +338,7 @@ jobs:
             --require-assembly Esolang.Piet.Parser \
             --require-assembly Esolang.Piet.Processor \
             --require-assembly Esolang.Piet.Generator \
+            --require-assembly Esolang.Piet.Interpreter.Step \
             --require-assembly dotnet-piet \
             --require-assembly dotnet-piet-mcp \
             TestResults/*.cobertura.xml

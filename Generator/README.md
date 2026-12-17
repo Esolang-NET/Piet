@@ -153,7 +153,7 @@ partial class PietSample
 }
 ```
 
-Collects output into an internal `StringWriter` and returns the result.
+Collects the output bytes and returns them UTF-8-decoded as a string (see [Generated runtime scope](#generated-runtime-scope) for the one-byte output semantics).
 
 ### 3. Return as `Task<string>`
 
@@ -203,7 +203,7 @@ partial class PietSample
 }
 ```
 
-Yields UTF-8 encoded output bytes after buffered execution.
+Yields output bytes as they are produced (Piet++ is the buffered exception; see [Generated runtime scope](#generated-runtime-scope)).
 
 ### 6. Return as `IAsyncEnumerable<byte>`
 
@@ -224,7 +224,7 @@ partial class PietSample
 }
 ```
 
-Async iterator that streams UTF-8 output bytes progressively through a pipe.
+Async iterator that streams output bytes progressively through a pipe.
 Cancellation is checked between reads and each yielded byte.
 
 ### 7. Input from `string`
@@ -320,7 +320,7 @@ partial class PietSample
 }
 ```
 
-Wraps `PipeWriter` as an auto-flushing `StreamWriter`.
+Writes each output byte to the `PipeWriter` as a raw byte.
 
 ### 12. GIF with `codelSize`
 
@@ -370,7 +370,7 @@ The generator automatically detects and injects logging support if an `ILogger` 
 2. **Primary Constructor Parameters**: If a primary constructor parameter of type `ILogger` or `ILogger<T>` is present in the class, it is used.
 3. **Class Fields**: If no parameter or constructor argument is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
 
-When a logger is detected, the generated code will emit `Trace` level logs for each Piet command execution.
+When a logger is detected, the generated Piet code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged; the generated Piet++ runtime accepts and ignores the logger).
 
 **Example:**
 ```csharp
@@ -380,6 +380,66 @@ public partial class MyPiet(ILogger<MyPiet> logger)
     public partial void Run(); // 'logger' from primary constructor will be used
 }
 ```
+
+## Generated runtime scope
+
+The generated runtime is deliberately narrower than
+`Esolang.Piet.Processor` and the `dotnet-piet` / `dotnet-piet-mcp`
+tools. A generated method embeds a program the developer chose at
+compile time, so it sits inside the application's own trust
+boundary, unlike the CLI/MCP surfaces, which run programs supplied
+at run time. The generated runtime therefore has:
+
+- **No step counting, step limit, or step events.** There is no
+  equivalent of `PietContext.MaxSteps` / `Steps` / `LastStep`, no
+  `IOEvent.StepEvent`, and no `CaptureState()` /
+  `CaptureResumeState()`.
+- **No state tokens and no resuming.** Execution state (position,
+  direction pointer, codel chooser, stack, including Piet++ parent
+  stacks) lives only in local variables for the duration of the
+  call; it cannot be observed, captured, or resumed from outside.
+- **No resource limits.** The stack and the output are unbounded,
+  and a non-terminating program runs until it is cancelled (see
+  the cancellation difference below) or the process ends, exactly
+  like any other loop in the application. To run a program under a
+  step/time/output bound, or to inspect or resume its state, use
+  `Esolang.Piet.Processor` (`PietContext`), `dotnet-piet step` (or
+  the root command's `--state` / `--max-steps` / `--timeout-ms` /
+  `--max-output-bytes` limited form), or the MCP `piet_step` /
+  `piet_run` tools instead.
+- **Logging as the only observation point.** With an `ILogger`
+  (see [Logger Support](#logger-support)), the generated Piet
+  runtime emits a `Trace` log for each color transition that
+  executes a command. White slides and transitions that execute no
+  command are not logged, and the generated Piet++ runtime accepts
+  the logger argument but emits no logs at all.
+
+The generated runtime also differs from `Esolang.Piet.Processor`
+in a few observable semantics:
+
+- **Output is one byte per output command.** Both out-number and
+  out-char (Piet++: out-int, out-char, and write) write the popped
+  value truncated to a single byte (`(byte)value`), instead of the
+  Processor's decimal-digits-plus-newline for number output and
+  the character itself for character output. The byte is then
+  adapted to the method's output shape: written as a raw byte to a
+  `PipeWriter`, as `(char)byte` to a `TextWriter`, collected and
+  UTF-8-decoded for `string` returns, or yielded for
+  `IEnumerable<byte>` / `IAsyncEnumerable<byte>` returns. In
+  particular, a program that outputs the number 65 produces `A`,
+  not `65` followed by a newline.
+- **Piet++ `IEnumerable<byte>` is buffered.** The Piet++
+  enumerable form runs the program to completion into a list
+  before returning it, so no output is observable (and no input is
+  consumed lazily) while it runs; a non-terminating program never
+  yields. The Piet enumerable form and both
+  `IAsyncEnumerable<byte>` forms stream output as it is produced.
+- **Cancellation differs by language.** The generated Piet loops
+  check the `CancellationToken` on every iteration and throw
+  `OperationCanceledException` when it fires. The generated
+  Piet++ loops instead stop silently and return normally (with
+  whatever output was produced so far), so a cancelled Piet++
+  method is indistinguishable from one that terminated.
 
 ## Samples
 

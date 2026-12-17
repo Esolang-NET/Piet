@@ -84,6 +84,92 @@ To show the ascii-piet++ character encoding table:
 dotnet-piet colors --piet-plus-plus
 ```
 
+## Debugging with `step` and state tokens
+
+The `step` subcommand executes up to a step count and shows the
+interpreter state at that point, with the same semantics as the
+MCP server's `piet_step` tool: `--steps` is the total step count
+to reach from the start (default 1000, no upper limit; `0`
+observes the initial state), one step is one successful move to
+the next color block (including white slides), and `--input`
+supplies the input text in full (`--input -` reads standard input
+in full). Exhausting the input stops with `waiting_input` unless
+`--input-closed` declares it complete, in which case reads past
+the end push nothing. Program output goes to standard output and
+the status/state summary to standard error, so the output can be
+piped on its own:
+
+```bash
+dotnet-piet step path/to/program.png --steps 5
+# stdout: the output produced by the first 5 steps
+# stderr:
+# status: paused (steps 5/5)
+# position: (283, 0)  dp: right  cc: left
+# block: blue (size 1)
+# last: push (light-blue -> blue, block size 108)
+# stack (depth 1): [108]
+# input consumed: 0
+# stateToken: <token>
+```
+
+(The position/block/stack lines above are from the repository's
+hello-world sample image.) Language determination matches the root
+command: `--ascii-piet-text` follows `--piet-plus-plus`,
+`.appp`/`.txt2` files are Piet++, and other files (including
+images, with `--codel-size` as the sampling stride) execute as
+Piet. `--ascii-piet` is not accepted by `step`; use `parse` for
+conversion. `--timeout-ms` and `--max-output-bytes` bound the
+execution when specified (both are unbounded by default, unlike
+the MCP server's caps).
+
+Every stop at a resumable state (`paused`, `waiting_input`,
+`timeout`, `output_limit`, `runtime_error`) prints a `stateToken`
+when one can be issued (otherwise `stateToken: (none)` with a
+`stateToken unavailable:` reason line, for example for a Piet++
+stack that contains itself or a state too large to encode):
+an opaque, compressed, base58-encoded string capturing the full
+interpreter state. Pass it back with `--state` and
+`--advance-steps` to resume incrementally from that exact point
+without re-executing and without the source (the token embeds the
+converted ascii-piet/ascii-piet++ text plus the program
+dimensions, so a token issued from an image resumes without the
+image; a supplied source must match the token). When resuming,
+`--input` is only the appended input beyond the previous
+`input consumed` count. The same token works with the MCP
+server's `piet_step`/`piet_run` `state` argument, and vice versa.
+
+```bash
+dotnet-piet step --state <token> --advance-steps 100
+```
+
+With `--json`, `step` writes the MCP `piet_step` result shape
+(`status`, `outputText`, `steps`, `requestedSteps`, `truncated`,
+`inputConsumed`, `waitingForInput`, `state`, `error`,
+`stateToken`, `stateTokenUnavailableReason`) as one JSON object
+to standard output, including for `invalid_request` errors such
+as a malformed `--state` token. Exit codes: `0` for
+`completed`/`paused`/`output_limit`, `3` for `waiting_input`,
+`124` for `timeout`, and `1` for `invalid_request`/`parse_error`/
+`runtime_error`. Ctrl+C exits quietly with code `0` and no result,
+as in plain root execution. `--timeout-ms` bounds the execution
+(and, in the `--state` form, token decoding and source parsing);
+loading a supplied image/text file and reading `--input -` from
+standard input happen before that budget starts.
+
+The root command accepts the same token for a step-limited run
+(the MCP `piet_run` form): `--state` resumes without a source,
+`--max-steps` bounds this run's additional steps, and `--input`,
+`--timeout-ms`, `--max-output-bytes`, and `--json` (the `piet_run`
+result shape) work as in `step`, except that the input is always
+declared complete for the call. Specifying any of these options
+switches the root command from console execution to this limited
+form; without them, root execution is unchanged.
+
+```bash
+dotnet-piet --state <token> --max-steps 1000
+dotnet-piet path/to/program.png --max-steps 1000 --json
+```
+
 Or with the included launch profile in this repository:
 
 ```bash

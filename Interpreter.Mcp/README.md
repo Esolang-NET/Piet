@@ -168,6 +168,14 @@ the same `source` again. A `source` or `format` passed when resuming must
 match the token either way. The same token can be passed to `piet_run`'s
 `state` argument to continue under a step limit instead.
 
+State tokens are shared with the `dotnet-piet` CLI: a token
+issued here can be resumed with `dotnet-piet step --state <token>`
+(or `dotnet-piet --state <token> --max-steps <n>` for the
+`piet_run` form), and a token the CLI issues — from an image, as
+converted text plus program dimensions — can be passed here as
+`state`. The CLI's `step --json` output is this tool's result
+shape, so the same state can be verified from either surface.
+
 Tokens are validated when decoded — format version, language (a
 Brainfuck or Funge token is rejected by name), checksum, size caps
 (1,000,000 characters, 16 MB expanded), and stack structure limits —
