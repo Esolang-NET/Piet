@@ -77,6 +77,7 @@ public class PietParseMcpTests
     }
 
     [Test]
+    [NotInParallel]
     public async Task ParseAsync_InvalidRequests()
     {
         await Assert.That(Status(await PietParseMcpTools.ParseAsync()))
@@ -131,6 +132,11 @@ public class PietParseMcpTests
         await Assert.That(Status(await PietParseMcpTools.ParseAsync(
                 imageBase64: "data:image/png,AAAA")))
             .IsEqualTo("invalid_request");
+        // Base64 past the length cap inside a data URI.
+        await Assert.That(Status(await PietParseMcpTools.ParseAsync(
+                imageBase64: "data:image/png;base64,"
+                    + new string('A', PietParseMcpTools.MaxImageBase64Length + 1))))
+            .IsEqualTo("invalid_request");
         // Base64 at the length cap decoding past the byte cap.
         await Assert.That(Status(await PietParseMcpTools.ParseAsync(
                 imageBase64: new string('A', PietParseMcpTools.MaxImageBase64Length))))
@@ -150,6 +156,7 @@ public class PietParseMcpTests
     }
 
     [Test]
+    [NotInParallel]
     public async Task ParseAsync_ImageCaps()
     {
         // 5000x4000 white PNG: pixels over the cap, bytes small.
