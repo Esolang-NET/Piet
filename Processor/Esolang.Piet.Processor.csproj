@@ -18,6 +18,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The MCP server builds resumable-state graphs node by node
+         when decoding state tokens, which needs the internal
+         shell/fill construction of PietResumeStack. -->
+    <InternalsVisibleTo Include="dotnet-piet-mcp" />
+    <InternalsVisibleTo Include="Piet.Processor.Tests" />
+    <InternalsVisibleTo Include="Esolang.Piet.Interpreter.Mcp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Esolang.Processor.Abstractions" />
   </ItemGroup>
 

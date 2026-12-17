@@ -152,42 +152,50 @@ public sealed record PietStepWaitingForInput(
 /// <c>timeout</c>, <c>output_limit</c>, <c>invalid_request</c>,
 /// <c>parse_error</c>, or <c>runtime_error</c>.
 /// </param>
-/// <param name="OutputText">Output from the start up to the stop point.</param>
+/// <param name="OutputText">Output up to the stop point: from the start for re-execution, or only the increment produced by this call when resuming from a state token.</param>
 /// <param name="Steps">Number of steps actually completed.</param>
-/// <param name="RequestedSteps">Requested total step count, after server-side clamping.</param>
+/// <param name="RequestedSteps">Requested cumulative step count, after server-side clamping.</param>
 /// <param name="Truncated">Whether output was cut off by the output limit.</param>
-/// <param name="InputConsumed">Input characters consumed so far.</param>
+/// <param name="InputConsumed">Cumulative input characters consumed.</param>
 /// <param name="WaitingForInput">Awaited input when status is <c>waiting_input</c>, otherwise <see langword="null"/>.</param>
 /// <param name="State">Interpreter state at the stop point, or <see langword="null"/> when no execution started.</param>
 /// <param name="Error">Error detail, or <see langword="null"/> on success.</param>
+/// <param name="StateToken">Opaque state token to resume from this stop point, or <see langword="null"/> when execution completed or no token could be issued.</param>
+/// <param name="StateTokenUnavailableReason">Why no state token was issued for a resumable state, or <see langword="null"/> otherwise.</param>
 public sealed record PietStepResult(
     [property: JsonPropertyName("status")]
     [property: Description("Outcome of the step execution: paused (requested step count reached), waiting_input (input exhausted before the requested step count; append input and call again, or pass inputClosed), completed (program finished), timeout, output_limit, invalid_request, parse_error, or runtime_error. Always check this field; run outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
     string Status,
     [property: JsonPropertyName("outputText")]
-    [property: Description("Program output from the start up to the stop point. Character output is appended as-is (BMP only; characters outside the Basic Multilingual Plane do not round-trip); number output is appended as decimal digits followed by a newline. Output of a step that did not complete (for example the output that hit output_limit) is not included.")]
+    [property: Description("Program output up to the stop point. Without a state argument this is the full output from the start; with a state argument it is only the increment produced by this call. Character output is appended as-is (BMP only; characters outside the Basic Multilingual Plane do not round-trip); number output is appended as decimal digits followed by a newline. Output of a step that did not complete (for example the output that hit output_limit) is not included.")]
     string OutputText,
     [property: JsonPropertyName("steps")]
-    [property: Description("Number of steps actually completed. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count, and a step stopped by waiting_input, output_limit, timeout, or runtime_error is not counted.")]
+    [property: Description("Cumulative number of steps actually completed, including steps completed before the state token this call resumed from. One step is one successful move to the next color block, including leaving white and sliding through white; blocked move attempts do not count, and a step stopped by waiting_input, output_limit, timeout, or runtime_error is not counted.")]
     long Steps,
     [property: JsonPropertyName("requestedSteps")]
-    [property: Description("Requested total step count after server-side clamping (default 1000, capped at 100000000), also reported for invalid_request.")]
+    [property: Description("Requested cumulative step count after server-side clamping: the clamped steps total for re-execution (default 1000, capped at 100000000), or the resumed token's cumulative steps plus the clamped advanceSteps increment (default 1000, capped at 100000000) when resuming. For an invalid_request rejected before the token could be decoded, this is the clamped steps or advanceSteps value alone.")]
     long RequestedSteps,
     [property: JsonPropertyName("truncated")]
     [property: Description("Whether output was cut off by the maxOutputBytes limit.")]
     bool Truncated,
     [property: JsonPropertyName("inputConsumed")]
-    [property: Description("Number of input characters consumed up to the stop point. Input awaited by a waiting_input stop is not consumed.")]
+    [property: Description("Cumulative number of input characters consumed up to the stop point, including input consumed before the state token this call resumed from. Input awaited by a waiting_input stop is not consumed; when resuming, supply only input beyond this count (re-supplying any unconsumed remainder, such as a partial number line, which the server does not retain).")]
     long InputConsumed,
     [property: JsonPropertyName("waitingForInput")]
     [property: Description("What input is awaited when status is waiting_input; otherwise null.")]
     PietStepWaitingForInput? WaitingForInput,
     [property: JsonPropertyName("state")]
-    [property: Description("Interpreter state at the last completed step boundary (position, dp, cc, current block, last step, and stack). Null when status is invalid_request or parse_error, or when timeout struck during parsing.")]
+    [property: Description("Interpreter state at the last completed step boundary (position, dp, cc, current block, last step, and stack). Null when status is invalid_request or parse_error, or when timeout struck during parsing or state token decoding. When resuming from a state token, lastStep is null until a step completes in this call, because the token does not carry it.")]
     PietStepState? State,
     [property: JsonPropertyName("error")]
     [property: Description("Error or limit detail, or null when status is paused, waiting_input, or completed.")]
-    string? Error);
+    string? Error,
+    [property: JsonPropertyName("stateToken")]
+    [property: Description("Opaque state token (compressed, base58-encoded; not human-readable) capturing the full interpreter state at the stop point, including the source unless includeStateSource was false. Pass it back as the state argument to resume incrementally from exactly this point without re-executing. Issued for paused, waiting_input, timeout, output_limit, and runtime_error stops; null when status is completed, invalid_request, or parse_error, when timeout struck before execution started, or when issuance was given up (see stateTokenUnavailableReason).")]
+    string? StateToken,
+    [property: JsonPropertyName("stateTokenUnavailableReason")]
+    [property: Description("Why no stateToken was issued for an otherwise resumable state (for example a Piet++ stack that contains itself, or a state too large to encode), or null when a token was issued or the stop point is not resumable at all (completed, invalid_request, parse_error).")]
+    string? StateTokenUnavailableReason);
 
 /// <summary>
 /// Source-generated JSON metadata for the MCP tool surface (Native AOT safe).
@@ -238,6 +246,10 @@ public static class PietMcpTools
     public const int MaxInputLength = 65_536;
     /// <summary>Default total step count for <c>piet_step</c>.</summary>
     public const long DefaultSteps = 1_000;
+    /// <summary>Default step increment when resuming from a state token.</summary>
+    public const long DefaultAdvanceSteps = 1_000;
+    /// <summary>Maximum accepted state token length in characters.</summary>
+    public const int MaxStateTokenLength = StateToken.MaxTokenLength;
     /// <summary>
     /// Maximum number of top-level stack elements included in a
     /// <c>piet_step</c> state (the top of the stack is kept).
@@ -321,17 +333,25 @@ public static class PietMcpTools
 
 
     /// <summary>
-    /// Executes a Piet program from the start up to a total step count
-    /// (stateless re-execution) and returns the interpreter state at
-    /// that point.
+    /// Executes a Piet program up to a step count and returns the
+    /// interpreter state at that point. Without
+    /// <paramref name="state"/> this re-executes statelessly from the
+    /// start up to a total step count; with <paramref name="state"/>
+    /// (a <c>stateToken</c> from a previous call) it resumes
+    /// incrementally from that state. Either way the result carries a
+    /// fresh <c>stateToken</c> for the stop point when one can be
+    /// issued.
     /// </summary>
-    /// <param name="source">Piet source code as ascii-piet (default) or ascii-piet++ text, one character per codel.</param>
-    /// <param name="format">"ascii-piet" (default, standard Piet) or "ascii-piet++" (Piet++ language).</param>
-    /// <param name="input">Optional input text in full. Character input consumes one character; number input consumes one newline-terminated line.</param>
-    /// <param name="steps">Total step count to reach (default 1000, capped at 100000000; 0 observes the initial state).</param>
+    /// <param name="source">Piet source code as ascii-piet (default) or ascii-piet++ text, one character per codel. May be omitted when resuming from a token that embeds the source.</param>
+    /// <param name="format">"ascii-piet" (default, standard Piet) or "ascii-piet++" (Piet++ language). When resuming, may be omitted to take the format from the token.</param>
+    /// <param name="input">Optional input text: in full for re-execution, or only the appended part beyond the token's consumed count when resuming.</param>
+    /// <param name="steps">Total step count to reach from the start (default 1000, capped at 100000000; 0 observes the initial state). Mutually exclusive with <paramref name="state"/>.</param>
     /// <param name="inputClosed">Whether the input is complete; when true, reads past the end push nothing instead of waiting.</param>
     /// <param name="timeoutMs">Execution timeout in milliseconds (default 5000, capped at 30000).</param>
     /// <param name="maxOutputBytes">Maximum output bytes returned, counted as UTF-8 bytes (default 65536, capped at 1048576).</param>
+    /// <param name="state">State token from a previous <c>piet_step</c> result to resume from.</param>
+    /// <param name="advanceSteps">Step increment to execute when resuming (default 1000, capped at 100000000; 0 observes the resumed state).</param>
+    /// <param name="includeStateSource">Whether the issued state token embeds the source (default true); false embeds only a source hash, so resuming then requires passing the source again.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the MCP host.</param>
     /// <returns>The structured step result.</returns>
     [McpServerTool(
@@ -343,44 +363,91 @@ public static class PietMcpTools
         OpenWorld = false,
         UseStructuredContent = true,
         OutputSchemaType = typeof(PietStepResult))]
-    [Description("Execute a Piet program from the start up to a total step count and return the interpreter state " +
+    [Description("Execute a Piet program up to a step count and return the interpreter state " +
         "(position, direction pointer, codel chooser, current block color and size, last completed step, and stack) " +
         "at that point, for debugging. Source is ascii-piet text, or ascii-piet++ text for the Piet++ language via the format parameter. " +
-        "The server is stateless: every call re-executes from the beginning, so increase steps to advance, " +
-        "decrease it to go back, and pass the full input text each time. " +
+        "Two ways to advance: re-execution (no state argument) runs statelessly from the beginning up to the steps total, " +
+        "so increase steps to advance, decrease it to go back, and pass the full input text each time; " +
+        "resuming (state argument set to a previous result's stateToken) continues incrementally from that exact state " +
+        "for advanceSteps more steps without re-executing, passing only the appended input beyond inputConsumed. " +
+        "steps and state are mutually exclusive. " +
+        "Every result that stops at a resumable state (paused, waiting_input, timeout, output_limit, runtime_error) " +
+        "carries a fresh opaque stateToken for that stop point, unless issuance was given up, in which case " +
+        "stateTokenUnavailableReason says why (for example a Piet++ stack that contains itself); completed results carry no token. " +
+        "By default the token embeds the source, so resuming needs neither source nor format; " +
+        "with includeStateSource false the token embeds only a source hash and resuming requires the same source (and format) again. " +
+        "If source or format is also passed when resuming, it must match the token. " +
         "If the program needs more input than supplied, status is waiting_input unless inputClosed is true, " +
         "in which case reads past the end push nothing as in piet_run; a number input whose line is not yet " +
         "newline-terminated also waits unless inputClosed declares it the final line. " +
-        "Output is the full output from the start up to the stop point. " +
+        "Unconsumed input (including a partial number line) is not retained by the server or the token: " +
+        "when resuming, re-supply it as part of the appended input. " +
+        "Output is the full output from the start for re-execution, and only this call's increment when resuming. " +
+        "steps and inputConsumed are cumulative in both forms. " +
         "Character I/O is BMP-only: characters outside the Basic Multilingual Plane do not round-trip. " +
         "The state stack is truncated to the top 256 elements, 1024 nodes, and 32 nesting levels, with stackTruncated reporting whether anything was omitted. " +
         "One step is one successful move to the next color block, including white slides; blocked move attempts do not count. " +
-        "Execution is bounded by steps, timeoutMs, and maxOutputBytes (server-side caps apply). " +
+        "Execution is bounded by steps or advanceSteps, timeoutMs, and maxOutputBytes (server-side caps apply). " +
         "Check the status field of the result for the outcome.")]
     public static async Task<PietStepResult> StepAsync(
-        [Description("Piet source code as text, one character per codel, in the format selected by the format parameter. At most 1000000 characters, and the expanded width x height rectangle at most 1000000 codels.")] string source,
-        [Description("Source format: \"ascii-piet\" (default, standard Piet) or \"ascii-piet++\" (Piet++ language).")] string? format = null,
-        [Description("Optional input text in full (at most 65536 characters). Pass the whole input on every call; inputConsumed in the result reports how much was read. Character input consumes one character (BMP only; non-BMP characters do not round-trip); number input consumes one newline-terminated line and parses it as an integer.")] string? input = null,
-        [Description("Total step count to reach from the start. One step is one successful move to the next color block, including white slides. Default 1000, capped at 100000000. Zero observes the initial state.")] long? steps = null,
+        [Description("Piet source code as text, one character per codel, in the format selected by the format parameter. At most 1000000 characters, and the expanded width x height rectangle at most 1000000 codels. Required unless resuming from a state token that embeds the source; when resuming, a passed source must match the token.")] string? source = null,
+        [Description("Source format: \"ascii-piet\" (default, standard Piet) or \"ascii-piet++\" (Piet++ language). When resuming from a state token, omit it to take the format from the token; a passed format must match the token.")] string? format = null,
+        [Description("Optional input text (at most 65536 characters). For re-execution pass the whole input on every call; when resuming from a state token pass only the appended input beyond the previous inputConsumed, re-supplying any unconsumed remainder such as a partial number line. Character input consumes one character (BMP only; non-BMP characters do not round-trip); number input consumes one newline-terminated line and parses it as an integer.")] string? input = null,
+        [Description("Total step count to reach from the start (re-execution form). One step is one successful move to the next color block, including white slides. Default 1000, capped at 100000000. Zero observes the initial state. Mutually exclusive with state.")] long? steps = null,
         [Description("Declare the input complete. When true, reads past the end push nothing and an unterminated final number line is read as-is; when false or omitted, exhausting the input stops with status waiting_input.")] bool? inputClosed = null,
-        [Description("Execution timeout in milliseconds, including source parsing. Default 5000, capped at 30000.")] int? timeoutMs = null,
+        [Description("Execution timeout in milliseconds, including source parsing and state token decoding. Default 5000, capped at 30000.")] int? timeoutMs = null,
         [Description("Maximum output bytes returned, counted as UTF-8 bytes. Default 65536, capped at 1048576.")] int? maxOutputBytes = null,
+        [Description("State token from a previous piet_step result's stateToken field (at most 1000000 characters). When set, execution resumes incrementally from that state for advanceSteps steps instead of re-executing from the start, and outputText contains only this call's output increment. Mutually exclusive with steps.")] string? state = null,
+        [Description("Step increment to execute when resuming from a state token. One step is one successful move to the next color block, including white slides. Default 1000, capped at 100000000. Zero observes the resumed state without executing. Only valid together with state.")] long? advanceSteps = null,
+        [Description("Whether the stateToken issued by this call embeds the source (default true), so resuming needs neither source nor format. When false, the token embeds only a hash of the source and format, making it smaller for large sources, and resuming requires passing the same source again.")] bool? includeStateSource = null,
         CancellationToken cancellationToken = default)
     {
-        var requestedSteps = Math.Clamp(steps ?? DefaultSteps, 0, MaxStepsCap);
-        if (!TryValidateSourceAndInput(source, input, out var validationError))
-            return InvalidStep(validationError, requestedSteps);
-        if (steps is < 0 || timeoutMs is <= 0 || maxOutputBytes is <= 0)
-            return InvalidStep("steps must not be negative, and timeoutMs and maxOutputBytes must be positive when specified.", requestedSteps);
-        if (!TryValidateFormatAndDimensions(source, format, out var pietPlusPlus, out validationError))
-            return InvalidStep(validationError, requestedSteps);
+        // Shallow validation that does not need the token decoded;
+        // requestedSteps here is the clamped steps/advanceSteps value
+        // alone, as documented for early invalid_request results.
+        var shallowRequested = steps is not null || state is null
+            ? Math.Clamp(steps ?? DefaultSteps, 0, MaxStepsCap)
+            : Math.Clamp(advanceSteps ?? DefaultAdvanceSteps, 0, MaxStepsCap);
+        if (state is not null && steps is not null)
+            return InvalidStep(
+                "steps and state are mutually exclusive: pass steps to re-execute from the start, or state with advanceSteps to resume.",
+                shallowRequested);
+        if (state is null && advanceSteps is not null)
+            return InvalidStep(
+                "advanceSteps is only valid together with state.",
+                shallowRequested);
+        if (steps is < 0 || advanceSteps is < 0
+            || timeoutMs is <= 0 || maxOutputBytes is <= 0)
+            return InvalidStep(
+                "steps and advanceSteps must not be negative, and timeoutMs and maxOutputBytes must be positive when specified.",
+                shallowRequested);
+        if (source is not null && source.Length > MaxSourceLength)
+            return InvalidStep(
+                $"source must be at most {MaxSourceLength} characters.",
+                shallowRequested);
+        if (input is not null && input.Length > MaxInputLength)
+            return InvalidStep(
+                $"input must be at most {MaxInputLength} characters.",
+                shallowRequested);
+        if (!TryNormalizeFormat(format, out var formatPietPlusPlus))
+            return InvalidStep(
+                $"format must be \"{AsciiPietFormat}\" or \"{AsciiPietPlusPlusFormat}\".",
+                shallowRequested);
+        if (state is null && source is null)
+            return InvalidStep("source is required.", shallowRequested);
 
         var effectiveTimeoutMs = Math.Min(timeoutMs ?? DefaultTimeoutMs, TimeoutMsCap);
         var effectiveMaxOutputBytes = Math.Min(maxOutputBytes ?? DefaultMaxOutputBytes, MaxOutputBytesCap);
 
         // As in RunAsync, keep the transport responsive to cancellation.
+        // Token decoding and source resolution happen inside the core
+        // so they count against the timeout budget.
         return await Task.Run(
-            () => StepCore(source, pietPlusPlus, input ?? string.Empty, requestedSteps, inputClosed ?? false, effectiveTimeoutMs, effectiveMaxOutputBytes, cancellationToken),
+            () => StepCore(
+                source, formatPietPlusPlus, input ?? string.Empty,
+                steps, advanceSteps, state, includeStateSource ?? true,
+                inputClosed ?? false, effectiveTimeoutMs,
+                effectiveMaxOutputBytes, cancellationToken),
             CancellationToken.None).ConfigureAwait(false);
     }
 
@@ -405,20 +472,36 @@ public static class PietMcpTools
         return true;
     }
 
-    static bool TryValidateFormatAndDimensions(
-        string source, string? format, out bool pietPlusPlus, out string error)
+    // Normalizes the format argument: null when omitted (or empty),
+    // otherwise whether it selects Piet++. False when the value is
+    // neither known format name.
+    static bool TryNormalizeFormat(string? format, out bool? pietPlusPlus)
     {
         var normalizedFormat = format?.Trim().ToLowerInvariant();
-        if (normalizedFormat is null or "" or AsciiPietFormat)
+        if (normalizedFormat is null or "")
+            pietPlusPlus = null;
+        else if (normalizedFormat is AsciiPietFormat)
             pietPlusPlus = false;
         else if (normalizedFormat is AsciiPietPlusPlusFormat)
             pietPlusPlus = true;
         else
         {
+            pietPlusPlus = null;
+            return false;
+        }
+        return true;
+    }
+
+    static bool TryValidateFormatAndDimensions(
+        string source, string? format, out bool pietPlusPlus, out string error)
+    {
+        if (!TryNormalizeFormat(format, out var normalized))
+        {
             pietPlusPlus = false;
             error = $"format must be \"{AsciiPietFormat}\" or \"{AsciiPietPlusPlusFormat}\".";
             return false;
         }
+        pietPlusPlus = normalized ?? false;
 
         if (!HasAcceptableDimensions(source, pietPlusPlus))
         {
@@ -432,8 +515,11 @@ public static class PietMcpTools
     static PietRunResult Invalid(string error)
         => new("invalid_request", string.Empty, false, error, 0);
 
-    static PietStepResult InvalidStep(string error, long requestedSteps)
-        => new("invalid_request", string.Empty, 0, requestedSteps, false, 0, null, null, error);
+    static PietStepResult InvalidStep(
+        string error, long requestedSteps, long steps = 0, long inputConsumed = 0)
+        => new(
+            "invalid_request", string.Empty, steps, requestedSteps, false,
+            inputConsumed, null, null, error, null, null);
 
     // Internal so tests can pass a pre-cancelled timeout token and
     // exercise the parse-timeout path deterministically instead of
@@ -579,19 +665,27 @@ public static class PietMcpTools
     }
 
     // Internal so tests can pass a pre-cancelled timeout token, as
-    // with RunCore.
+    // with RunCore. Shallow argument validation (mutual exclusion,
+    // length caps, format spelling) has already happened in StepAsync;
+    // this core resolves the effective source/format/state (decoding
+    // the token when resuming), parses, executes, and issues the
+    // result's state token, all inside the timeout budget.
     internal static async Task<PietStepResult> StepCore(
-        string source,
-        bool pietPlusPlus,
+        string? source,
+        bool? formatPietPlusPlus,
         string input,
-        long requestedSteps,
+        long? steps,
+        long? advanceSteps,
+        string? state,
+        bool includeStateSource,
         bool inputClosed,
         int timeoutMs,
         int maxOutputBytes,
         CancellationToken cancellationToken,
         CancellationToken? timeoutTokenOverride = null)
     {
-        // Start the timeout budget before parsing, as in RunCore.
+        // Start the timeout budget before token decoding and parsing
+        // so both count against timeoutMs.
         using var timeoutSource = timeoutTokenOverride is null
             ? new CancellationTokenSource(timeoutMs)
             : null;
@@ -599,33 +693,178 @@ public static class PietMcpTools
         using var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutToken);
         var token = linkedSource.Token;
 
+        // Resolve the execution form. Re-execution targets a clamped
+        // total from the start; resuming targets the token's
+        // cumulative steps plus the clamped increment, and reports
+        // cumulative steps/input from the token's base counts.
+        string effectiveSource;
+        bool pietPlusPlus;
+        PietResumeState? initialState = null;
+        long baseSteps = 0;
+        long baseInputConsumed = 0;
+        long requestedSteps;
+        if (state is null)
+        {
+            effectiveSource = source!;
+            pietPlusPlus = formatPietPlusPlus ?? false;
+            requestedSteps = Math.Clamp(steps ?? DefaultSteps, 0, MaxStepsCap);
+            if (!HasAcceptableDimensions(effectiveSource, pietPlusPlus))
+            {
+                return InvalidStep(
+                    $"source expands to more than {MaxCodels} codels (width x height after row padding).",
+                    requestedSteps);
+            }
+        }
+        else
+        {
+            var advance = Math.Clamp(
+                advanceSteps ?? DefaultAdvanceSteps, 0, MaxStepsCap);
+            PietTokenData tokenData;
+            try
+            {
+                var (includeSource, payload) = StateToken.Decode(
+                    state, StateToken.PietLanguageTag, token);
+                tokenData = PietStateTokenPayload.Decode(includeSource, payload);
+            }
+            catch (StateTokenException ex)
+            {
+                // The token's cumulative counts are unknown, so
+                // requestedSteps is the clamped increment alone.
+                return InvalidStep(ex.Message, advance);
+            }
+            catch (OperationCanceledException)
+                when (timeoutToken.IsCancellationRequested
+                    && !cancellationToken.IsCancellationRequested)
+            {
+                return new PietStepResult(
+                    "timeout", string.Empty, 0, advance, false, 0, null,
+                    null, $"Execution timed out after {timeoutMs} ms.",
+                    null, null);
+            }
+
+            baseSteps = tokenData.Resume.Steps;
+            baseInputConsumed = tokenData.InputConsumed;
+            requestedSteps = baseSteps + advance;
+            initialState = tokenData.Resume;
+            pietPlusPlus = tokenData.PietPlusPlus;
+            if (formatPietPlusPlus is { } passedFormat
+                && passedFormat != pietPlusPlus)
+            {
+                return InvalidStep(
+                    "format does not match the state token's format.",
+                    requestedSteps, baseSteps, baseInputConsumed);
+            }
+            if (tokenData.Source is { } embeddedSource)
+            {
+                if (source is not null && source != embeddedSource)
+                {
+                    return InvalidStep(
+                        "source does not match the source embedded in the state token.",
+                        requestedSteps, baseSteps, baseInputConsumed);
+                }
+                effectiveSource = embeddedSource;
+            }
+            else
+            {
+                if (source is null)
+                {
+                    return InvalidStep(
+                        "source is required to resume from this state token, which embeds only a source hash. Pass the same source the token was issued for.",
+                        requestedSteps, baseSteps, baseInputConsumed);
+                }
+                var hash = PietStateTokenPayload.ComputeSourceHash(
+                    source, pietPlusPlus);
+                if (!hash.AsSpan().SequenceEqual(tokenData.SourceHash))
+                {
+                    return InvalidStep(
+                        "source does not match the state token's source hash. Pass the same source and format the token was issued for.",
+                        requestedSteps, baseSteps, baseInputConsumed);
+                }
+                effectiveSource = source;
+            }
+            if (!HasAcceptableDimensions(effectiveSource, pietPlusPlus))
+            {
+                return InvalidStep(
+                    $"source expands to more than {MaxCodels} codels (width x height after row padding).",
+                    requestedSteps, baseSteps, baseInputConsumed);
+            }
+        }
+
         var (program, parseStatus, parseError) = TryParseProgram(
-            source, pietPlusPlus, token, timeoutToken, cancellationToken, timeoutMs);
+            effectiveSource, pietPlusPlus, token, timeoutToken,
+            cancellationToken, timeoutMs);
         if (program is null)
         {
             // No execution started, so there is no state to report.
             return new PietStepResult(
-                parseStatus!, string.Empty, 0, requestedSteps, false, 0, null, null, parseError);
+                parseStatus!, string.Empty, baseSteps, requestedSteps,
+                false, baseInputConsumed, null, null, parseError,
+                null, null);
+        }
+        if (initialState is not null
+            && (initialState.X >= program.Width
+                || initialState.Y >= program.Height))
+        {
+            return InvalidStep(
+                "The state token position is outside the program.",
+                requestedSteps, baseSteps, baseInputConsumed);
         }
 
-        var context = new PietContext(
-            program, pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet);
-        if (requestedSteps == 0)
+        var context = initialState is null
+            ? new PietContext(
+                program,
+                pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet)
+            : new PietContext(
+                program,
+                pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet,
+                initialState);
+
+        // Builds a result at a stop point, issuing a state token for
+        // resumable statuses. Completed and pre-execution stops carry
+        // no token and no unavailable reason.
+        PietStepResult Result(
+            string status,
+            StringBuilder output,
+            long completedSteps,
+            bool truncated,
+            long inputConsumed,
+            PietStepWaitingForInput? waitingForInput,
+            string? error)
         {
-            // Observing the initial state; the program is not executed
-            // even if it would terminate immediately.
+            var state = BuildState(context, pietPlusPlus);
+            var stateToken = (string?)null;
+            var unavailableReason = (string?)null;
+            if (status is "paused" or "waiting_input" or "timeout"
+                or "output_limit" or "runtime_error")
+            {
+                (stateToken, unavailableReason) = IssueStateToken(
+                    context, state, effectiveSource, pietPlusPlus,
+                    includeStateSource, inputConsumed);
+            }
             return new PietStepResult(
-                "paused", string.Empty, 0, requestedSteps, false, 0, null,
-                BuildState(context, pietPlusPlus), null);
+                status, output.ToString(), completedSteps,
+                requestedSteps, truncated, inputConsumed,
+                waitingForInput, state,
+                error, stateToken, unavailableReason);
+        }
+
+        if (requestedSteps == baseSteps)
+        {
+            // Observing the initial or resumed state; the program is
+            // not executed even if it would terminate immediately, and
+            // no input is consumed.
+            return Result(
+                "paused", new StringBuilder(), baseSteps, false,
+                baseInputConsumed, null, null);
         }
 
         var output = new StringBuilder();
         var outputBytes = 0;
         var truncated = false;
-        long completedSteps = 0;
+        var completedSteps = baseSteps;
         var inputIndex = 0;
         string status;
-        string? error = null;
+        var error = (string?)null;
 
         try
         {
@@ -639,9 +878,9 @@ public static class PietMcpTools
                     completedSteps = stepEvent.Steps;
                     if (completedSteps >= requestedSteps)
                     {
-                        return Result("paused", output, completedSteps, requestedSteps,
-                            truncated, inputIndex, null,
-                            BuildState(context, pietPlusPlus), null);
+                        return Result(
+                            "paused", output, completedSteps, truncated,
+                            baseInputConsumed + inputIndex, null, null);
                     }
                 }
 
@@ -664,9 +903,10 @@ public static class PietMcpTools
                         {
                             // Stop with the input step unexecuted; the
                             // captured state is the previous boundary.
-                            return Result("waiting_input", output, completedSteps, requestedSteps,
-                                truncated, inputIndex, new PietStepWaitingForInput("char"),
-                                BuildState(context, pietPlusPlus), null);
+                            return Result(
+                                "waiting_input", output, completedSteps,
+                                truncated, baseInputConsumed + inputIndex,
+                                new PietStepWaitingForInput("char"), null);
                         }
                         // inputClosed: write nothing (EOF pushes nothing).
                         break;
@@ -675,9 +915,10 @@ public static class PietMcpTools
                         {
                             if (!inputClosed)
                             {
-                                return Result("waiting_input", output, completedSteps, requestedSteps,
-                                    truncated, inputIndex, new PietStepWaitingForInput("int"),
-                                    BuildState(context, pietPlusPlus), null);
+                                return Result(
+                                    "waiting_input", output, completedSteps,
+                                    truncated, baseInputConsumed + inputIndex,
+                                    new PietStepWaitingForInput("int"), null);
                             }
                             // inputClosed: write nothing (EOF pushes nothing).
                         }
@@ -685,11 +926,13 @@ public static class PietMcpTools
                         {
                             // The final line is not newline-terminated
                             // yet, so it is not consumed: appending the
-                            // rest of the line and re-executing reads it
+                            // rest of the line and re-executing (or
+                            // re-supplying it when resuming) reads it
                             // whole.
-                            return Result("waiting_input", output, completedSteps, requestedSteps,
-                                truncated, inputIndex, new PietStepWaitingForInput("int"),
-                                BuildState(context, pietPlusPlus), null);
+                            return Result(
+                                "waiting_input", output, completedSteps,
+                                truncated, baseInputConsumed + inputIndex,
+                                new PietStepWaitingForInput("int"), null);
                         }
                         else if (TryReadInputInt(input, ref inputIndex, out var value))
                         {
@@ -703,9 +946,10 @@ public static class PietMcpTools
                                 maxOutputBytes, ref outputBytes))
                         {
                             truncated = true;
-                            return Result("output_limit", output, completedSteps, requestedSteps,
-                                truncated, inputIndex, null,
-                                BuildState(context, pietPlusPlus),
+                            return Result(
+                                "output_limit", output, completedSteps,
+                                truncated, baseInputConsumed + inputIndex,
+                                null,
                                 $"Output limit of {maxOutputBytes} bytes reached.");
                         }
                         break;
@@ -714,9 +958,10 @@ public static class PietMcpTools
                         if (!TryAppendStepOutput(output, text, maxOutputBytes, ref outputBytes))
                         {
                             truncated = true;
-                            return Result("output_limit", output, completedSteps, requestedSteps,
-                                truncated, inputIndex, null,
-                                BuildState(context, pietPlusPlus),
+                            return Result(
+                                "output_limit", output, completedSteps,
+                                truncated, baseInputConsumed + inputIndex,
+                                null,
                                 $"Output limit of {maxOutputBytes} bytes reached.");
                         }
                         break;
@@ -747,22 +992,57 @@ public static class PietMcpTools
             error = ex.Message;
         }
 
-        return Result(status, output, completedSteps, requestedSteps,
-            truncated, inputIndex, null, BuildState(context, pietPlusPlus), error);
-
-        static PietStepResult Result(
-            string status,
-            StringBuilder output,
-            long steps,
-            long requestedSteps,
-            bool truncated,
-            long inputConsumed,
-            PietStepWaitingForInput? waitingForInput,
-            PietStepState? state,
-            string? error)
-            => new(status, output.ToString(), steps, requestedSteps, truncated,
-                inputConsumed, waitingForInput, state, error);
+        return Result(
+            status, output, completedSteps, truncated,
+            baseInputConsumed + inputIndex, null, error);
     }
+
+    // Issues a state token for the context's current boundary state,
+    // or reports why issuance was given up: a Piet++ stack that
+    // contains itself (CaptureResumeState refuses it), a state over
+    // the restore limits, or a compressed form too large to encode
+    // as a practical token.
+    internal static (string? Token, string? UnavailableReason) IssueStateToken(
+        PietContext context,
+        PietStepState state,
+        string source,
+        bool pietPlusPlus,
+        bool includeStateSource,
+        long inputConsumed)
+    {
+        // Cheap pre-checks from the bounded display snapshot, so a
+        // stack already known to exceed the token limits is not
+        // copied in full only to be rejected by the encoder.
+        if (state.ParentStackDepth > PietStateTokenPayload.MaxParentDepth
+            || !pietPlusPlus
+                && state.StackDepth > PietStateTokenPayload.MaxStackElements)
+        {
+            return (null, StateTokenTooLargeReason);
+        }
+        var resume = context.CaptureResumeState();
+        if (resume is null)
+        {
+            return (null,
+                "The Piet++ stack contains itself, so no state token can be " +
+                "issued for this state. Continue with the re-execution form " +
+                "(source plus a larger steps total) instead.");
+        }
+        var (payload, unavailableReason) = PietStateTokenPayload.Encode(
+            source, pietPlusPlus, includeStateSource, resume, inputConsumed);
+        if (payload is null)
+            return (null, unavailableReason);
+        var stateToken = StateToken.Encode(
+            StateToken.PietLanguageTag, includeStateSource, payload);
+        return stateToken is null
+            ? (null, StateTokenTooLargeReason)
+            : (stateToken, null);
+    }
+
+    const string StateTokenTooLargeReason =
+        "The interpreter state is too large to issue as a state token. " +
+        "Continue with the re-execution form (source plus a larger " +
+        "steps total), or retry with includeStateSource set to false " +
+        "if the source is large.";
 
     // Appends output for piet_step. Unlike piet_run, which keeps the
     // fitting prefix of the output that hit the limit, piet_step rolls
@@ -1013,10 +1293,12 @@ public static class PietMcpServer
             ServerInstructions =
                 "Use piet_run to execute Piet programs from ascii-piet text source " +
                 "(or ascii-piet++ text for Piet++) and verify their output. " +
-                "Use piet_step to re-execute up to a total step count and inspect the " +
+                "Use piet_step to execute up to a step count and inspect the " +
                 "interpreter state (position, dp/cc, current block, last step, stack) " +
-                "when debugging; it is stateless, so increase steps or append input " +
-                "and call again to advance. " +
+                "when debugging: either re-execute statelessly from the start up to a " +
+                "steps total (passing the full input each time), or resume incrementally " +
+                "from a previous result's stateToken by passing it as state with " +
+                "advanceSteps (passing only appended input). " +
                 "Execution is one-shot and bounded by step, time, and output limits.",
             ToolCollection =
             [
@@ -1025,7 +1307,7 @@ public static class PietMcpServer
                     (Func<string, string?, string?, int?, int?, long?, CancellationToken, Task<PietRunResult>>)PietMcpTools.RunAsync,
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
                 McpServerTool.Create(
-                    (Func<string, string?, string?, long?, bool?, int?, int?, CancellationToken, Task<PietStepResult>>)PietMcpTools.StepAsync,
+                    (Func<string?, string?, string?, long?, bool?, int?, int?, string?, long?, bool?, CancellationToken, Task<PietStepResult>>)PietMcpTools.StepAsync,
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
             ],
         };

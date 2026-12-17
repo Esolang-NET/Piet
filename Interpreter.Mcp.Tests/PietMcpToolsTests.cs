@@ -21,7 +21,7 @@ public class PietMcpToolsTests
     // current color (BlockSize codels), then transitions by the command.
     // The final block extends into a second row so the interpreter is
     // trapped there and the program terminates.
-    static string Program(params (int Command, int BlockSize)[] steps)
+    internal static string Program(params (int Command, int BlockSize)[] steps)
     {
         // [hue][lightness] ascii-piet characters; uppercase is the EOL marker.
         string[][] colors =
@@ -48,14 +48,14 @@ public class PietMcpToolsTests
         return row + new string(' ', width - 3) + final + final + final.ToUpperInvariant();
     }
 
-    static string OutputCharProgram(char c) => Program((Push, c), (OutChar, 1));
+    internal static string OutputCharProgram(char c) => Program((Push, c), (OutChar, 1));
 
     // Builds a Piet++ ascii-piet++ program executing the given commands
     // in order, mirroring Program: each step leaves a block of
     // BlockSize codels, and the final block extends into a second row
     // so the interpreter is trapped there. Colors start at index 1 and
     // follow cmd = DG*16 + DR*4 + DB.
-    static string PietPlusPlusProgram(params (int Command, int BlockSize)[] steps)
+    internal static string PietPlusPlusProgram(params (int Command, int BlockSize)[] steps)
     {
         var colors = new List<int> { 1 };
         foreach (var (command, _) in steps)
@@ -745,8 +745,9 @@ public class PietMcpToolsTests
     public async Task StepCore_TimeoutDuringParse_ReportsTimeoutWithoutState()
     {
         var result = await PietMcpTools.StepCore(
-            "!", pietPlusPlus: false, input: string.Empty,
-            requestedSteps: 10, inputClosed: false,
+            "!", formatPietPlusPlus: false, input: string.Empty,
+            steps: 10, advanceSteps: null, state: null,
+            includeStateSource: true, inputClosed: false,
             timeoutMs: PietMcpTools.DefaultTimeoutMs,
             maxOutputBytes: PietMcpTools.DefaultMaxOutputBytes,
             cancellationToken: CancellationToken.None,
@@ -1078,6 +1079,8 @@ public class PietMcpToolsTests
             await Assert.That(stepSchema).Contains("parentStackDepth");
             await Assert.That(stepSchema).Contains("stackTruncated");
             await Assert.That(stepSchema).Contains("lastStep");
+            await Assert.That(stepSchema).Contains("stateToken");
+            await Assert.That(stepSchema).Contains("stateTokenUnavailableReason");
 
             var stepResult = await client.CallToolAsync(
                 "piet_step",
@@ -1109,6 +1112,125 @@ public class PietMcpToolsTests
                 .IsEqualTo("waiting_input");
             await Assert.That(waitingStructured.GetProperty("waitingForInput")
                 .GetProperty("kind").GetString()).IsEqualTo("char");
+            await Assert.That(waitingStructured.GetProperty("stateToken")
+                .GetString()).IsNotNull();
+
+            // State token round trip over the protocol: the paused
+            // result's token resumes to completion without source.
+            var pausedToken = stepStructured.GetProperty("stateToken").GetString();
+            await Assert.That(pausedToken).IsNotNull();
+            var resumedResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?>
+                {
+                    ["state"] = pausedToken,
+                    ["advanceSteps"] = 10,
+                },
+                cancellationToken: cancellation.Token);
+            var resumedStructured = resumedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(resumedStructured.GetProperty("status").GetString())
+                .IsEqualTo("completed");
+            await Assert.That(resumedStructured.GetProperty("outputText").GetString())
+                .IsEqualTo("A");
+            await Assert.That(resumedStructured.GetProperty("steps").GetInt64())
+                .IsEqualTo(2);
+            await Assert.That(resumedStructured.GetProperty("stateToken")
+                .ValueKind).IsEqualTo(JsonValueKind.Null);
+
+            // A tampered token is rejected as invalid_request, with
+            // isError unset as for every structured outcome.
+            var tampered = pausedToken![..^1]
+                + (pausedToken[^1] == '2' ? '3' : '2');
+            var tamperedResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?> { ["state"] = tampered },
+                cancellationToken: cancellation.Token);
+            await Assert.That(tamperedResult.IsError).IsNotEqualTo(true);
+            var tamperedStructured = tamperedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(tamperedStructured.GetProperty("status").GetString())
+                .IsEqualTo("invalid_request");
+
+            // A token issued for another language is rejected by name.
+            var otherLanguagePayload = PietStateTokenPayload.Encode(
+                OutputCharProgram('A'), pietPlusPlus: false,
+                includeSource: true,
+                new PietResumeState(0, 0, 0, 0, 0, new PietResumeStack([])),
+                inputConsumed: 0).Payload;
+            var otherLanguageToken = StateToken.Encode(
+                1, includeSource: true, otherLanguagePayload!);
+            var otherLanguageResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?> { ["state"] = otherLanguageToken },
+                cancellationToken: cancellation.Token);
+            var otherLanguageStructured = otherLanguageResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(otherLanguageStructured.GetProperty("status").GetString())
+                .IsEqualTo("invalid_request");
+            await Assert.That(otherLanguageStructured.GetProperty("error").GetString())
+                .Contains("Brainfuck");
+
+            // Hash-only token: resuming needs the source again.
+            var hashOnlyResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?>
+                {
+                    ["source"] = OutputCharProgram('A'),
+                    ["steps"] = 1,
+                    ["includeStateSource"] = false,
+                },
+                cancellationToken: cancellation.Token);
+            var hashOnlyStructured = hashOnlyResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            var hashOnlyToken = hashOnlyStructured.GetProperty("stateToken").GetString();
+            await Assert.That(hashOnlyToken).IsNotNull();
+
+            var hashNoSourceResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?> { ["state"] = hashOnlyToken },
+                cancellationToken: cancellation.Token);
+            var hashNoSourceStructured = hashNoSourceResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(hashNoSourceStructured.GetProperty("status").GetString())
+                .IsEqualTo("invalid_request");
+
+            var hashResumedResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?>
+                {
+                    ["source"] = OutputCharProgram('A'),
+                    ["state"] = hashOnlyToken,
+                },
+                cancellationToken: cancellation.Token);
+            var hashResumedStructured = hashResumedResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(hashResumedStructured.GetProperty("status").GetString())
+                .IsEqualTo("completed");
+            await Assert.That(hashResumedStructured.GetProperty("outputText").GetString())
+                .IsEqualTo("A");
+
+            // Piet++ self-containing stack: no token is issued, and
+            // the reason says why.
+            var selfContainingResult = await client.CallToolAsync(
+                "piet_step",
+                new Dictionary<string, object?>
+                {
+                    ["source"] = PietPlusPlusProgram(
+                        (8, 1), (1, 1), (1, 1), (2, 1), (4, 1)),
+                    ["format"] = "ascii-piet++",
+                    ["steps"] = 4,
+                },
+                cancellationToken: cancellation.Token);
+            var selfContainingStructured = selfContainingResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(selfContainingStructured.GetProperty("status").GetString())
+                .IsEqualTo("paused");
+            await Assert.That(selfContainingStructured.GetProperty("stateToken")
+                .ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(selfContainingStructured
+                .GetProperty("stateTokenUnavailableReason").GetString())
+                .Contains("contains itself");
         }
         finally
         {

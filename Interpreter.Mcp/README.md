@@ -38,7 +38,7 @@ arguments. Point your MCP client at it, for example:
 | Tool | Description |
 | --- | --- |
 | `piet_run` | Run a Piet program once from ascii-piet text source and return its output. |
-| `piet_step` | Re-execute a Piet program up to a total step count and return the interpreter state at that point, for debugging. |
+| `piet_step` | Execute a Piet program up to a step count and return the interpreter state at that point, for debugging; resume incrementally from a state token or re-execute from the start. |
 
 `piet_run` is one-shot: input is supplied up front and there is no session
 state or interactive I/O. Source is text only (image input is not supported),
@@ -82,57 +82,115 @@ The structured result contains `status` (`completed`, `step_limit`,
 
 ## Debugging with `piet_step`
 
-`piet_step` executes the program from the start up to a total step count and
-returns the interpreter state at that point instead of only the output. The
-server is stateless: every call re-executes from the beginning, so increase
-`steps` to advance, decrease it to go back, and pass the full `input` text on
-every call (`inputConsumed` reports how much of it was read). `steps: 0`
-observes the initial state without executing.
+`piet_step` executes the program up to a step count and returns the
+interpreter state at that point instead of only the output. There are
+two ways to advance:
+
+- **Re-execution** (no `state` argument): the server is stateless and
+  every call re-executes from the beginning up to the `steps` total, so
+  increase `steps` to advance, decrease it to go back, and pass the
+  full `input` text on every call (`inputConsumed` reports how much of
+  it was read). `steps: 0` observes the initial state without
+  executing. `outputText` is the full output from the start.
+- **Resuming** (`state` set to a previous result's `stateToken`):
+  execution continues incrementally from that exact state for
+  `advanceSteps` more steps, without re-executing. `input` is then only
+  the appended part beyond the cumulative `inputConsumed`, and
+  `outputText` contains only this call's output increment. `steps` and
+  `inputConsumed` stay cumulative in both forms, and `requestedSteps`
+  is the clamped `steps` total or the token's cumulative steps plus
+  the clamped `advanceSteps`. `advanceSteps: 0` observes the resumed
+  state without executing (its `state.lastStep` is `null`, because the
+  token does not carry the last step).
+
+`steps` and `state` are mutually exclusive, and `advanceSteps` is only
+valid together with `state`.
+
+Every result that stops at a resumable state (`paused`,
+`waiting_input`, `timeout`, `output_limit`, `runtime_error`) carries a
+fresh `stateToken`: an opaque, compressed, base58-encoded string
+capturing the full interpreter state (position, dp/cc, stack including
+Piet++ parent stacks, cumulative steps and input count). It is a
+machine hand-off string, not human-readable state; the `state` field
+remains the readable form. `completed`, `invalid_request`, and
+`parse_error` results carry no token. Issuance can also be given up —
+`stateToken` is then `null` and `stateTokenUnavailableReason` says why
+(a Piet++ stack that contains itself has no finite token form, and a
+very large state may exceed the issuance size cap); re-execution still
+advances past such states.
+
+By default the token embeds the source and format, so resuming needs
+neither `source` nor `format`. With `includeStateSource: false` the
+token embeds only a hash of the source and format (the first 16 bytes
+of SHA-256 over the format name and source text), which keeps tokens
+small for large sources; resuming then requires passing the same
+`source` again. A `source` or `format` passed when resuming must match
+the token either way.
+
+Tokens are validated when decoded — format version, language (a
+Brainfuck or Funge token is rejected by name), checksum, size caps
+(1,000,000 characters, 16 MB expanded), and stack structure limits —
+and rejected as `invalid_request` with a message distinguishing
+corruption, version mismatch, language mismatch, and limit excess.
+The token envelope format is shared with the Brainfuck and Funge MCP
+servers; only the payload is Piet-specific.
 
 | Parameter | Default | Server-side cap | Meaning |
 | --- | --- | --- | --- |
-| `source` | (required) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel |
-| `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++) |
-| `input` | none | 65,536 characters | Input text in full |
-| `steps` | 1,000 | 100,000,000 | Total step count to reach from the start |
+| `source` | (see above) | 1,000,000 characters and 1,000,000 expanded codels | Piet source text, one character per codel; required unless resuming from a source-embedding token |
+| `format` | `ascii-piet` | - | `ascii-piet` (standard Piet) or `ascii-piet++` (Piet++); when resuming, omit to take it from the token |
+| `input` | none | 65,536 characters | Input text: in full for re-execution, appended part only when resuming |
+| `steps` | 1,000 | 100,000,000 | Total step count to reach from the start (re-execution only) |
 | `inputClosed` | `false` | - | Declare the input complete (see below) |
-| `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing |
+| `timeoutMs` | 5,000 | 30,000 | Timeout in milliseconds, including source parsing and state token decoding |
 | `maxOutputBytes` | 65,536 | 1,048,576 | Maximum output bytes returned (UTF-8 bytes) |
+| `state` | none | 1,000,000 characters | State token from a previous result to resume from |
+| `advanceSteps` | 1,000 | 100,000,000 | Step increment to execute when resuming |
+| `includeStateSource` | `true` | - | Embed the source in the issued token; `false` embeds only its hash |
 
-If the program needs more input than supplied, the status is `waiting_input`
-(with `waitingForInput.kind` of `char` or `int`) and the input step is not
-executed: append input and call again to continue. A number input whose line
-is not yet newline-terminated also waits, unconsumed; complete that partial
-line by appending the rest of it and a newline. Only with
-`inputClosed: true` do reads past the end push nothing (and an unterminated
-final number line is read as-is), as in `piet_run`. Character I/O is
-BMP-only, as in `piet_run`.
+If the program needs more input than supplied, the status is
+`waiting_input` (with `waitingForInput.kind` of `char` or `int`) and
+the input step is not executed: append input and call again to
+continue, either by re-executing with the full input or by resuming
+from the result's `stateToken` with the appended input. A number input
+whose line is not yet newline-terminated also waits, unconsumed;
+complete that partial line by appending the rest of it and a newline
+when re-executing, or re-supply the whole line when resuming, because
+unconsumed input is not retained by the server or the token. Only with
+`inputClosed: true` do reads past the end push nothing (and an
+unterminated final number line is read as-is), as in `piet_run`.
+Character I/O is BMP-only, as in `piet_run`.
 
-The result contains `status` (`paused` when the requested step count was
-reached, `waiting_input`, `completed`, `timeout`, `output_limit`,
-`invalid_request`, `parse_error`, or `runtime_error`), `outputText` (the full
-output from the start up to the stop point; output of a step that did not
-complete is not included), `steps` (completed step count), `requestedSteps`
-(after clamping), `truncated`, `inputConsumed`, `waitingForInput`, `state`,
-and `error`. `state` is the interpreter state at the last completed step
-boundary — `position`, `dp` (`right`/`down`/`left`/`up`), `cc`
-(`left`/`right`), `blockColor`, `blockSize`, `lastCommand`, `lastStep`
-(command, from/to colors, block size, and positions; the command is `null`
-for a white slide), `stack`, `stackDepth`, `parentStackDepth`, and
-`stackTruncated` — and is
-`null` for `invalid_request`, `parse_error`, and a `timeout` during parsing.
-Block colors are kebab-case names (`light-red`, `red`, ..., plus `black` and
-`white`) in standard Piet, and `r<R>g<G>b<B>` channel triples (each 0-3,
-plus `black` and `white`) in Piet++. The stack is recursive JSON, bottom
-element first: integers are numbers and Piet++ nested stacks are arrays. At
-most the top 256 elements and 1,024 nodes in total are included (the node
-budget is allocated from the top of the stack downward, and within a nested
-stack from its top downward), and values nested deeper than 32 levels
-(top-level values are level 1) are cut off, with a nested stack at level 32
-appearing as an empty array — so a deeply nested Piet++ stack cannot exceed
-the JSON depth limit. `stackDepth` always reports the full top-level depth,
-`stackTruncated` whether anything was omitted or cut off, and
-`parentStackDepth` the Piet++ navigation depth of the current stack.
+The result contains `status` (`paused` when the requested step count
+was reached, `waiting_input`, `completed`, `timeout`, `output_limit`,
+`invalid_request`, `parse_error`, or `runtime_error`), `outputText`
+(full output from the start for re-execution, this call's increment
+when resuming; output of a step that did not complete is not
+included), `steps` (cumulative completed step count),
+`requestedSteps` (after clamping), `truncated`, `inputConsumed`
+(cumulative), `waitingForInput`, `state`, `error`, `stateToken`, and
+`stateTokenUnavailableReason`. `state` is the interpreter state at the
+last completed step boundary — `position`, `dp` (`right`/`down`/
+`left`/`up`), `cc` (`left`/`right`), `blockColor`, `blockSize`,
+`lastCommand`, `lastStep` (command, from/to colors, block size, and
+positions; the command is `null` for a white slide), `stack`,
+`stackDepth`, `parentStackDepth`, and `stackTruncated` — and is
+`null` for `invalid_request`, `parse_error`, and a `timeout` during
+parsing or token decoding. Block colors are kebab-case names
+(`light-red`, `red`, ..., plus `black` and `white`) in standard Piet,
+and `r<R>g<G>b<B>` channel triples (each 0-3, plus `black` and
+`white`) in Piet++. The stack is recursive JSON, bottom element first:
+integers are numbers and Piet++ nested stacks are arrays. At most the
+top 256 elements and 1,024 nodes in total are included (the node
+budget is allocated from the top of the stack downward, and within a
+nested stack from its top downward), and values nested deeper than 32
+levels (top-level values are level 1) are cut off, with a nested stack
+at level 32 appearing as an empty array — so a deeply nested Piet++
+stack cannot exceed the JSON depth limit. `stackDepth` always reports
+the full top-level depth, `stackTruncated` whether anything was
+omitted or cut off, and `parentStackDepth` the Piet++ navigation depth
+of the current stack. The state token, by contrast, always carries the
+full untruncated stack.
 
 ## See also
 

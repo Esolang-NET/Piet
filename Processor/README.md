@@ -104,6 +104,26 @@ snapshot's `StackDepth` always reports the full top-level count and
 `StackTruncated` whether anything was omitted or cut off (including a
 self-containing stack cut at the repetition).
 
+### Resumable State
+
+`PietContext.CaptureResumeState()` captures the complete state at the
+last completed step boundary without truncation — position, direction
+pointer, codel chooser, completed-step count, the full current stack,
+and (Piet++) every parent stack — as a `PietResumeState`. Passing it
+to the `PietContext(program, language, initialState)` constructor
+resumes execution from exactly that state, with step counting
+continuing cumulatively (`Steps`, step events, and the `MaxSteps`
+comparison all include the resumed state's steps). Shared Piet++
+stacks keep their identity in both directions: a duplicated nested
+stack, and the current stack also appearing as an element of its
+parent, resume as one shared stack. A Piet++ stack that (transitively)
+contains itself has no finite resumable form, so capturing such a
+state returns `null`. A `PietResumeState` can also be constructed
+directly to start execution from an arbitrary state; the constructor
+validates ranges, and the context constructor validates the position
+against the program and rejects nested/parent stacks for standard
+Piet.
+
 ## Current Status
 
 - `PietProcessor` executes parsed `PietProgram` instances.

@@ -22,6 +22,10 @@ namespace Esolang.Piet.Processor;
 /// wall-clock timeout.
 /// One context must not be shared by concurrent runs; a second concurrent
 /// run on the same context throws <see cref="InvalidOperationException"/>.
+/// A context can also resume from a <see cref="PietResumeState"/>
+/// captured by <see cref="CaptureResumeState"/> (see the constructor
+/// taking an initial state), in which case step counting continues
+/// cumulatively from that state.
 /// </remarks>
 public sealed class PietContext
 {
@@ -41,6 +45,15 @@ public sealed class PietContext
     int stateCodelChooser;
     List<int>? stateStack;
     List<PietPlusPlusValue>? stateNestedStack;
+    // Live Piet++ navigation list (outermost parent first) shared
+    // with the executor, plus the parent depth at the recorded
+    // boundary. The depth is snapshotted separately because the list
+    // itself keeps changing as execution navigates; at any point
+    // where CaptureState / CaptureResumeState can observe a boundary
+    // (suspended at an I/O event, or after the run), the first
+    // stateParentStackDepth entries are exactly the boundary's
+    // parents, since an I/O step never navigates.
+    List<List<PietPlusPlusValue>>? stateParentStacks;
     int stateParentStackDepth;
 
     /// <summary>
@@ -53,6 +66,59 @@ public sealed class PietContext
         Program = program;
         Language = language;
     }
+
+    /// <summary>
+    /// Initializes a context that resumes execution from a previously
+    /// captured (or directly constructed) state instead of the
+    /// initial state. Step counting continues from
+    /// <see cref="PietResumeState.Steps"/>, so
+    /// <see cref="Steps"/> and step events report cumulative counts
+    /// and <see cref="MaxSteps"/> is compared against the cumulative
+    /// count. Before the first step completes,
+    /// <see cref="CaptureState"/> and
+    /// <see cref="CaptureResumeState"/> report this initial state
+    /// (with no last step). Re-running the context resumes from the
+    /// same state again; the state object itself is never mutated.
+    /// </summary>
+    /// <param name="program">The parsed Piet program.</param>
+    /// <param name="language">The language variant to execute.</param>
+    /// <param name="initialState">The state to resume from.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="program"/> or <paramref name="initialState"/>
+    /// is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The state's position is outside the program, or the language
+    /// is standard Piet but the state holds nested stacks or parent
+    /// stacks.
+    /// </exception>
+    public PietContext(
+        PietProgram program, LanguageType language, PietResumeState initialState)
+    {
+        ArgumentNullException.ThrowIfNull(program);
+        ArgumentNullException.ThrowIfNull(initialState);
+        if (initialState.X >= program.Width || initialState.Y >= program.Height)
+            throw new ArgumentException(
+                "The initial state's position is outside the program.",
+                nameof(initialState));
+        if (language == LanguageType.Piet
+            && (initialState.ParentStacks.Count > 0
+                || initialState.Stack.Values.Any(static value => value.IsStack)))
+            throw new ArgumentException(
+                "A standard Piet state must not hold nested stacks or parent stacks.",
+                nameof(initialState));
+
+        Program = program;
+        Language = language;
+        InitialState = initialState;
+        SeedFromInitialState();
+    }
+
+    /// <summary>
+    /// The state execution resumes from, or <see langword="null"/>
+    /// when execution starts from the initial state.
+    /// </summary>
+    public PietResumeState? InitialState { get; }
 
     /// <summary>The parsed Piet program to execute.</summary>
     public PietProgram Program { get; }
@@ -90,8 +156,9 @@ public sealed class PietContext
     }
 
     /// <summary>
-    /// Number of completed steps of the most recent run. Reset to zero
-    /// when a run starts and incremented when a step completes, at the
+    /// Number of completed steps of the most recent run. Reset when a
+    /// run starts (to zero, or to <see cref="InitialState"/>'s step
+    /// count when resuming) and incremented when a step completes, at the
     /// same boundary <see cref="LastStep"/> and
     /// <see cref="CaptureState"/> report, so a step still in progress
     /// (suspended at an I/O event, or stopped by an exception such as a
@@ -223,6 +290,50 @@ public sealed class PietContext
             stackTruncated);
     }
 
+    /// <summary>
+    /// Captures the complete interpreter state at the most recently
+    /// completed step boundary, without truncation, so execution can
+    /// later resume from exactly this state (see the
+    /// <see cref="PietContext(PietProgram, LanguageType, PietResumeState)"/>
+    /// constructor). This is the resumable counterpart of the bounded
+    /// display snapshot <see cref="CaptureState"/> returns: the full
+    /// current stack and, in Piet++, every parent stack are included,
+    /// with shared stacks keeping their identity.
+    /// </summary>
+    /// <remarks>
+    /// Before any run (or before the first step completes) this is
+    /// the initial state, or the <see cref="InitialState"/> when one
+    /// was supplied. While a run is suspended at an I/O event of a
+    /// step that has not completed yet, the state of the previous
+    /// boundary is returned. When a program ends trapped, the final
+    /// position and direction pointer / codel chooser are captured;
+    /// resuming from that state traps again immediately. In Piet++,
+    /// a stack that (transitively) contains itself has no finite
+    /// resumable form, so capturing such a state returns
+    /// <see langword="null"/> instead of a truncated state. Not
+    /// meaningful while a run is in progress on another thread.
+    /// </remarks>
+    /// <returns>
+    /// The resumable state, or <see langword="null"/> when a Piet++
+    /// stack contains itself.
+    /// </returns>
+    public PietResumeState? CaptureResumeState()
+    {
+        if (Language == LanguageType.PietPlusPlus)
+        {
+            return PietResumeGraph.TryCapture(
+                stateX, stateY, stateDirectionPointer, stateCodelChooser,
+                Steps,
+                stateNestedStack ?? [],
+                stateParentStacks is null
+                    ? []
+                    : stateParentStacks.GetRange(0, stateParentStackDepth));
+        }
+        return PietResumeGraph.CaptureStandard(
+            stateX, stateY, stateDirectionPointer, stateCodelChooser,
+            Steps, stateStack ?? []);
+    }
+
     // Converts a standard Piet stack into snapshot values, keeping the
     // top elements within the limits (every integer is one node at
     // depth 1).
@@ -346,6 +457,11 @@ public sealed class PietContext
     // first step completes.
     internal void ResetRunState()
     {
+        if (InitialState is not null)
+        {
+            SeedFromInitialState();
+            return;
+        }
         Steps = 0;
         LastStep = null;
         stateX = 0;
@@ -354,8 +470,50 @@ public sealed class PietContext
         stateCodelChooser = 0;
         stateStack = null;
         stateNestedStack = null;
+        stateParentStacks = null;
         stateParentStackDepth = 0;
     }
+
+    // Seeds the recorded boundary state from InitialState, materializing
+    // fresh live stack lists the executor then adopts and mutates. The
+    // InitialState object itself is never mutated, so re-running the
+    // context resumes from the same state again.
+    void SeedFromInitialState()
+    {
+        var initial = InitialState!;
+        Steps = initial.Steps;
+        LastStep = null;
+        stateX = initial.X;
+        stateY = initial.Y;
+        stateDirectionPointer = initial.DirectionPointer;
+        stateCodelChooser = initial.CodelChooser;
+        if (Language == LanguageType.PietPlusPlus)
+        {
+            (stateNestedStack, stateParentStacks) =
+                PietResumeGraph.Materialize(initial);
+            stateParentStackDepth = stateParentStacks.Count;
+            stateStack = null;
+        }
+        else
+        {
+            stateStack = PietResumeGraph.MaterializeStandard(initial);
+            stateNestedStack = null;
+            stateParentStacks = null;
+            stateParentStackDepth = 0;
+        }
+    }
+
+    // Run-start seed for the executors, read after ResetRunState:
+    // the boundary fields hold the initial (or resumed) state, and
+    // the stack lists are the live lists the executor adopts. Null
+    // lists mean a fresh empty stack/navigation list.
+    internal int SeedX => stateX;
+    internal int SeedY => stateY;
+    internal int SeedDirectionPointer => stateDirectionPointer;
+    internal int SeedCodelChooser => stateCodelChooser;
+    internal List<int>? SeedStack => stateStack;
+    internal List<PietPlusPlusValue>? SeedNestedStack => stateNestedStack;
+    internal List<List<PietPlusPlusValue>>? SeedParentStacks => stateParentStacks;
 
     // Records a completed step boundary (standard Piet), counting the
     // step: Steps advances only here, never before the step runs.
@@ -378,7 +536,8 @@ public sealed class PietContext
     // stacks.
     internal void UpdateBoundary(
         int x, int y, int directionPointer, int codelChooser,
-        List<PietPlusPlusValue> stack, int parentStackDepth, PietStepInfo lastStep)
+        List<PietPlusPlusValue> stack,
+        List<List<PietPlusPlusValue>> parentStacks, PietStepInfo lastStep)
     {
         Steps++;
         stateX = x;
@@ -386,7 +545,8 @@ public sealed class PietContext
         stateDirectionPointer = directionPointer;
         stateCodelChooser = codelChooser;
         stateNestedStack = stack;
-        stateParentStackDepth = parentStackDepth;
+        stateParentStacks = parentStacks;
+        stateParentStackDepth = parentStacks.Count;
         LastStep = lastStep;
     }
 
