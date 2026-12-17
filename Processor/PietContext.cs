@@ -31,6 +31,10 @@ public sealed class PietContext
 {
     long? maxSteps;
     int running;
+    // Whether the boundary fields still hold the constructor-seeded
+    // initial state untouched by a run, so the first run can adopt
+    // those lists instead of materializing the state a second time.
+    bool initialSeeded;
 
     // Interpreter state at the most recently completed step boundary,
     // recorded by the processor after every step (and at the trapped
@@ -63,8 +67,16 @@ public sealed class PietContext
     /// <param name="language">The language variant to execute.</param>
     public PietContext(PietProgram program, LanguageType language = LanguageType.Piet)
     {
+        ValidateLanguage(language);
         Program = program;
         Language = language;
+    }
+
+    static void ValidateLanguage(LanguageType language)
+    {
+        if (language is not (LanguageType.Piet or LanguageType.PietPlusPlus))
+            throw new ArgumentOutOfRangeException(
+                nameof(language), language, "Unknown language variant.");
     }
 
     /// <summary>
@@ -97,6 +109,7 @@ public sealed class PietContext
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(initialState);
+        ValidateLanguage(language);
         if (initialState.X >= program.Width || initialState.Y >= program.Height)
             throw new ArgumentException(
                 "The initial state's position is outside the program.",
@@ -459,7 +472,10 @@ public sealed class PietContext
     {
         if (InitialState is not null)
         {
-            SeedFromInitialState();
+            if (initialSeeded)
+                initialSeeded = false;
+            else
+                SeedFromInitialState();
             return;
         }
         Steps = 0;
@@ -480,6 +496,7 @@ public sealed class PietContext
     // context resumes from the same state again.
     void SeedFromInitialState()
     {
+        initialSeeded = true;
         var initial = InitialState!;
         Steps = initial.Steps;
         LastStep = null;

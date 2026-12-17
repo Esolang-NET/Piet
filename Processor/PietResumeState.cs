@@ -49,14 +49,15 @@ public readonly struct PietResumeValue
 /// bottom element first. Instances have identity: in Piet++ the same
 /// stack can be referenced from several places (a duplicated nested
 /// stack, or the current stack also appearing as an element of its
-/// parent stack), and resuming preserves that sharing. A stack may
-/// even (transitively) contain itself, as Piet++ execution can
-/// produce; such a state can be resumed but cannot be captured back
-/// (see <see cref="PietContext.CaptureResumeState"/>).
+/// parent stack), and resuming preserves that sharing. Piet++
+/// execution can even produce a stack that (transitively) contains
+/// itself; such a state has no finite resumable form, so
+/// <see cref="PietContext.CaptureResumeState"/> refuses it.
 /// </summary>
 public sealed class PietResumeStack
 {
     readonly List<PietResumeValue> values;
+    readonly System.Collections.ObjectModel.ReadOnlyCollection<PietResumeValue> readOnlyValues;
 
     /// <summary>
     /// Initializes a stack from the given values, bottom element
@@ -68,15 +69,24 @@ public sealed class PietResumeStack
     {
         ArgumentNullException.ThrowIfNull(values);
         this.values = [.. values];
+        readOnlyValues = this.values.AsReadOnly();
     }
 
     // Empty shell whose values are filled in afterwards, so graph
     // conversion can create every node before wiring the references
     // between them (including cyclic graphs).
-    internal PietResumeStack() => values = [];
+    internal PietResumeStack()
+    {
+        values = [];
+        readOnlyValues = values.AsReadOnly();
+    }
 
-    /// <summary>The stack values, bottom element first.</summary>
-    public IReadOnlyList<PietResumeValue> Values => values;
+    /// <summary>
+    /// The stack values, bottom element first. Read-only: the
+    /// underlying list is never exposed mutably, so a constructed or
+    /// captured state cannot be changed through this property.
+    /// </summary>
+    public IReadOnlyList<PietResumeValue> Values => readOnlyValues;
 
     internal List<PietResumeValue> MutableValues => values;
 }
@@ -161,7 +171,9 @@ public sealed class PietResumeState
         CodelChooser = codelChooser;
         Steps = steps;
         Stack = stack;
-        ParentStacks = parentStacks is null ? [] : [.. parentStacks];
+        ParentStacks = parentStacks is null
+            ? []
+            : Array.AsReadOnly([.. parentStacks]);
     }
 
     /// <summary>Interpreter x position, 0-based from the left.</summary>

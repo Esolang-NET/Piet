@@ -93,7 +93,7 @@ static class PietPlusPlusExecutor
         bool emitStepEvents,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        context.ResetRunState();
+        // PietProcessor has already reset/seeded the context.
         await Task.Yield();
 
         var program = context.Program;

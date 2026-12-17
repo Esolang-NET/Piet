@@ -249,7 +249,7 @@ public static class PietMcpTools
     /// <summary>Default step increment when resuming from a state token.</summary>
     public const long DefaultAdvanceSteps = 1_000;
     /// <summary>Maximum accepted state token length in characters.</summary>
-    public const int MaxStateTokenLength = StateToken.MaxTokenLength;
+    public const int MaxStateTokenLength = PietStateToken.MaxTokenLength;
     /// <summary>
     /// Maximum number of top-level stack elements included in a
     /// <c>piet_step</c> state (the top of the stack is kept).
@@ -399,7 +399,7 @@ public static class PietMcpTools
         [Description("Maximum output bytes returned, counted as UTF-8 bytes. Default 65536, capped at 1048576.")] int? maxOutputBytes = null,
         [Description("State token from a previous piet_step result's stateToken field (at most 1000000 characters). When set, execution resumes incrementally from that state for advanceSteps steps instead of re-executing from the start, and outputText contains only this call's output increment. Mutually exclusive with steps.")] string? state = null,
         [Description("Step increment to execute when resuming from a state token. One step is one successful move to the next color block, including white slides. Default 1000, capped at 100000000. Zero observes the resumed state without executing. Only valid together with state.")] long? advanceSteps = null,
-        [Description("Whether the stateToken issued by this call embeds the source (default true), so resuming needs neither source nor format. When false, the token embeds only a hash of the source and format, making it smaller for large sources, and resuming requires passing the same source again.")] bool? includeStateSource = null,
+        [Description("Whether the stateToken issued by this call embeds the source, so resuming needs neither source nor format. When false, the token embeds only a hash of the source and format, making it smaller for large sources, and resuming requires passing the same source again. Default: true for re-execution, and the incoming token's form when resuming.")] bool? includeStateSource = null,
         CancellationToken cancellationToken = default)
     {
         // Shallow validation that does not need the token decoded;
@@ -445,7 +445,7 @@ public static class PietMcpTools
         return await Task.Run(
             () => StepCore(
                 source, formatPietPlusPlus, input ?? string.Empty,
-                steps, advanceSteps, state, includeStateSource ?? true,
+                steps, advanceSteps, state, includeStateSource,
                 inputClosed ?? false, effectiveTimeoutMs,
                 effectiveMaxOutputBytes, cancellationToken),
             CancellationToken.None).ConfigureAwait(false);
@@ -677,7 +677,7 @@ public static class PietMcpTools
         long? steps,
         long? advanceSteps,
         string? state,
-        bool includeStateSource,
+        bool? includeStateSource,
         bool inputClosed,
         int timeoutMs,
         int maxOutputBytes,
@@ -699,6 +699,10 @@ public static class PietMcpTools
         // cumulative steps/input from the token's base counts.
         string effectiveSource;
         bool pietPlusPlus;
+        // Omitted includeStateSource embeds the source for
+        // re-execution and inherits the incoming token's form when
+        // resuming, so a hash-only workflow stays hash-only.
+        var effectiveIncludeStateSource = includeStateSource ?? true;
         PietResumeState? initialState = null;
         long baseSteps = 0;
         long baseInputConsumed = 0;
@@ -719,14 +723,12 @@ public static class PietMcpTools
         {
             var advance = Math.Clamp(
                 advanceSteps ?? DefaultAdvanceSteps, 0, MaxStepsCap);
-            PietTokenData tokenData;
+            PietStateTokenData tokenData;
             try
             {
-                var (includeSource, payload) = StateToken.Decode(
-                    state, StateToken.PietLanguageTag, token);
-                tokenData = PietStateTokenPayload.Decode(includeSource, payload);
+                tokenData = PietStateToken.Decode(state, token);
             }
-            catch (StateTokenException ex)
+            catch (PietStateTokenException ex)
             {
                 // The token's cumulative counts are unknown, so
                 // requestedSteps is the clamped increment alone.
@@ -742,11 +744,13 @@ public static class PietMcpTools
                     null, null);
             }
 
+            effectiveIncludeStateSource =
+                includeStateSource ?? tokenData.Source is not null;
             baseSteps = tokenData.Resume.Steps;
             baseInputConsumed = tokenData.InputConsumed;
             requestedSteps = baseSteps + advance;
             initialState = tokenData.Resume;
-            pietPlusPlus = tokenData.PietPlusPlus;
+            pietPlusPlus = tokenData.Language == LanguageType.PietPlusPlus;
             if (formatPietPlusPlus is { } passedFormat
                 && passedFormat != pietPlusPlus)
             {
@@ -772,8 +776,8 @@ public static class PietMcpTools
                         "source is required to resume from this state token, which embeds only a source hash. Pass the same source the token was issued for.",
                         requestedSteps, baseSteps, baseInputConsumed);
                 }
-                var hash = PietStateTokenPayload.ComputeSourceHash(
-                    source, pietPlusPlus);
+                var hash = PietStateToken.ComputeSourceHash(
+                    source, tokenData.Language);
                 if (!hash.AsSpan().SequenceEqual(tokenData.SourceHash))
                 {
                     return InvalidStep(
@@ -839,7 +843,8 @@ public static class PietMcpTools
             {
                 (stateToken, unavailableReason) = IssueStateToken(
                     context, state, effectiveSource, pietPlusPlus,
-                    includeStateSource, inputConsumed);
+                    effectiveIncludeStateSource, inputConsumed,
+                    cancellationToken);
             }
             return new PietStepResult(
                 status, output.ToString(), completedSteps,
@@ -1008,14 +1013,14 @@ public static class PietMcpTools
         string source,
         bool pietPlusPlus,
         bool includeStateSource,
-        long inputConsumed)
+        long inputConsumed,
+        CancellationToken cancellationToken = default)
     {
         // Cheap pre-checks from the bounded display snapshot, so a
         // stack already known to exceed the token limits is not
         // copied in full only to be rejected by the encoder.
-        if (state.ParentStackDepth > PietStateTokenPayload.MaxParentDepth
-            || !pietPlusPlus
-                && state.StackDepth > PietStateTokenPayload.MaxStackElements)
+        if (state.ParentStackDepth > PietStateToken.MaxParentDepth
+            || state.StackDepth > PietStateToken.MaxStackElements)
         {
             return (null, StateTokenTooLargeReason);
         }
@@ -1027,15 +1032,12 @@ public static class PietMcpTools
                 "issued for this state. Continue with the re-execution form " +
                 "(source plus a larger steps total) instead.");
         }
-        var (payload, unavailableReason) = PietStateTokenPayload.Encode(
-            source, pietPlusPlus, includeStateSource, resume, inputConsumed);
-        if (payload is null)
-            return (null, unavailableReason);
-        var stateToken = StateToken.Encode(
-            StateToken.PietLanguageTag, includeStateSource, payload);
-        return stateToken is null
-            ? (null, StateTokenTooLargeReason)
-            : (stateToken, null);
+        var stateToken = PietStateToken.Encode(
+            source,
+            pietPlusPlus ? LanguageType.PietPlusPlus : LanguageType.Piet,
+            includeStateSource, resume, inputConsumed,
+            out var unavailableReason, cancellationToken);
+        return (stateToken, unavailableReason);
     }
 
     const string StateTokenTooLargeReason =

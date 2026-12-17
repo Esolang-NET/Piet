@@ -272,92 +272,85 @@ public class PietMcpStateTokenTests
         await Assert.That(tooLong.Error).Contains("maximum length");
     }
 
+    // Fixed envelope-crafted tokens (valid CRC32, one zero payload
+    // byte) that the Piet encoder would never issue; the envelope
+    // checks reject them before the payload is read.
+    const string BrainfuckToken = "4ttygDxRwGVJQb";
+    const string FungeToken = "4ttygJMPhQmvES";
+    const string UnknownLanguageToken = "4ttygXYGwMH4YH";
+    const string Version2Token = "4ttyqxpvejuVfq";
+    const string UnknownFlagsToken = "4ttygGBuMksXCm";
+    const string UnknownCompressionToken = "4ttygGBQWPzKSC";
+    const string CorruptDeflateToken = "6muGoUNoUG97bDa74f";
+    const string BadMagicToken = "28Cz4bApvoQ4T";
+    // A Piet token whose language byte was flipped to Brainfuck
+    // without fixing the checksum: corruption, not a language mix-up.
+    const string LanguageTamperedToken = "4ttygDxRxh4KJM";
+
     [Test]
     public async Task StepAsync_OtherLanguageAndVersionTokensAreRejected()
     {
-        var resume = new PietResumeState(
-            0, 0, 0, 0, 0, new PietResumeStack([]));
-        var (payload, _) = PietStateTokenPayload.Encode(
-            OutputCharProgram('A'), pietPlusPlus: false,
-            includeSource: true, resume, inputConsumed: 0);
-
-        var brainfuckToken = StateToken.Encode(1, true, payload!)!;
-        var languageResult = await PietMcpTools.StepAsync(state: brainfuckToken);
+        var languageResult = await PietMcpTools.StepAsync(state: BrainfuckToken);
         await Assert.That(languageResult.Status).IsEqualTo("invalid_request");
         await Assert.That(languageResult.Error).Contains("Brainfuck");
         await Assert.That(languageResult.Error).Contains("not Piet");
 
-        var fungeToken = StateToken.Encode(3, true, payload!)!;
-        var fungeResult = await PietMcpTools.StepAsync(state: fungeToken);
+        var fungeResult = await PietMcpTools.StepAsync(state: FungeToken);
         await Assert.That(fungeResult.Error).Contains("Funge");
 
-        var unknownToken = StateToken.Encode(9, true, payload!)!;
-        var unknownResult = await PietMcpTools.StepAsync(state: unknownToken);
+        var unknownResult = await PietMcpTools.StepAsync(state: UnknownLanguageToken);
         await Assert.That(unknownResult.Error).Contains("different language");
 
-        // A future format version with a valid checksum.
-        var versioned = CraftEnvelope(version: 2, languageTag: 2, flags: 0b100, payload!);
-        var versionResult = await PietMcpTools.StepAsync(state: versioned);
+        var versionResult = await PietMcpTools.StepAsync(state: Version2Token);
         await Assert.That(versionResult.Status).IsEqualTo("invalid_request");
         await Assert.That(versionResult.Error).Contains("unsupported format version");
-    }
-
-    // Builds a token envelope directly, for crafting tokens the
-    // encoder would never issue.
-    static string CraftEnvelope(byte version, byte languageTag, byte flags, byte[] payload)
-    {
-        var data = new byte[5 + payload.Length + 4];
-        data[0] = (byte)'E';
-        data[1] = (byte)'S';
-        data[2] = version;
-        data[3] = languageTag;
-        data[4] = flags;
-        payload.CopyTo(data, 5);
-        var crc = StateToken.Crc32(data.AsSpan(0, 5 + payload.Length));
-        data[^4] = (byte)crc;
-        data[^3] = (byte)(crc >> 8);
-        data[^2] = (byte)(crc >> 16);
-        data[^1] = (byte)(crc >> 24);
-        return StateToken.Base58Encode(data);
     }
 
     [Test]
     public async Task StepAsync_CraftedEnvelopeErrorsAreRejected()
     {
-        var resume = new PietResumeState(
-            0, 0, 0, 0, 0, new PietResumeStack([]));
-        var (payload, _) = PietStateTokenPayload.Encode(
-            OutputCharProgram('A'), pietPlusPlus: false,
-            includeSource: true, resume, inputConsumed: 0);
-
-        var unknownFlags = await PietMcpTools.StepAsync(
-            state: CraftEnvelope(1, 2, 0b1000, payload!));
+        var unknownFlags = await PietMcpTools.StepAsync(state: UnknownFlagsToken);
         await Assert.That(unknownFlags.Error).Contains("unknown flag bits");
 
         var unknownCompression = await PietMcpTools.StepAsync(
-            state: CraftEnvelope(1, 2, 0b111, payload!));
+            state: UnknownCompressionToken);
         await Assert.That(unknownCompression.Error)
             .Contains("unknown compression method");
 
-        // Bad magic with a valid checksum.
-        var badMagicData = new byte[9];
-        badMagicData[0] = (byte)'X';
-        badMagicData[1] = (byte)'S';
-        badMagicData[2] = 1;
-        badMagicData[3] = 2;
-        var crc = StateToken.Crc32(badMagicData.AsSpan(0, 5));
-        badMagicData[5] = (byte)crc;
-        badMagicData[6] = (byte)(crc >> 8);
-        badMagicData[7] = (byte)(crc >> 16);
-        badMagicData[8] = (byte)(crc >> 24);
-        var badMagic = await PietMcpTools.StepAsync(
-            state: StateToken.Base58Encode(badMagicData));
+        var badMagic = await PietMcpTools.StepAsync(state: BadMagicToken);
         await Assert.That(badMagic.Error).Contains("bad magic");
 
-        // Corrupt compressed payload with a valid checksum.
-        var corrupt = await PietMcpTools.StepAsync(
-            state: CraftEnvelope(1, 2, 0b101, [0xFF, 0xFF, 0xFF, 0xFF]));
+        var corrupt = await PietMcpTools.StepAsync(state: CorruptDeflateToken);
         await Assert.That(corrupt.Error).Contains("does not decompress");
+
+        var tampered = await PietMcpTools.StepAsync(state: LanguageTamperedToken);
+        await Assert.That(tampered.Error).Contains("checksum mismatch");
+    }
+
+    [Test]
+    public async Task StepAsync_IncludeStateSourceInheritsTokenForm()
+    {
+        var source = Program((Push, 'A'), (OutChar, 1), (Push, 'B'), (OutChar, 1));
+        var paused = await PietMcpTools.StepAsync(
+            source, steps: 1, includeStateSource: false);
+        await Assert.That(paused.StateToken).IsNotNull();
+
+        // Resuming without repeating includeStateSource keeps the
+        // issued token hash-only.
+        var advanced = await PietMcpTools.StepAsync(
+            source, state: paused.StateToken, advanceSteps: 2);
+        await Assert.That(advanced.Status).IsEqualTo("paused");
+        await Assert.That(advanced.OutputText).IsEqualTo("A");
+        await Assert.That(advanced.StateToken).IsNotNull();
+
+        var noSource = await PietMcpTools.StepAsync(state: advanced.StateToken);
+        await Assert.That(noSource.Status).IsEqualTo("invalid_request");
+        await Assert.That(noSource.Error).Contains("source is required");
+
+        var completed = await PietMcpTools.StepAsync(
+            source, state: advanced.StateToken);
+        await Assert.That(completed.Status).IsEqualTo("completed");
+        await Assert.That(completed.OutputText).IsEqualTo("B");
     }
 
     [Test]
@@ -466,10 +459,9 @@ public class PietMcpStateTokenTests
     {
         var resume = new PietResumeState(
             999, 0, 0, 0, 7, new PietResumeStack([]));
-        var (payload, _) = PietStateTokenPayload.Encode(
-            OutputCharProgram('A'), pietPlusPlus: false,
-            includeSource: true, resume, inputConsumed: 3);
-        var token = StateToken.Encode(StateToken.PietLanguageTag, true, payload!)!;
+        var token = PietStateToken.Encode(
+            OutputCharProgram('A'), Esolang.Piet.Parser.LanguageType.Piet,
+            includeSource: true, resume, inputConsumed: 3, out _)!;
 
         var result = await PietMcpTools.StepAsync(state: token, advanceSteps: 5);
         await Assert.That(result.Status).IsEqualTo("invalid_request");
@@ -484,10 +476,9 @@ public class PietMcpStateTokenTests
     {
         var resume = new PietResumeState(
             0, 0, 0, 0, 7, new PietResumeStack([]));
-        var (payload, _) = PietStateTokenPayload.Encode(
-            "xyz", pietPlusPlus: false,
-            includeSource: true, resume, inputConsumed: 3);
-        var token = StateToken.Encode(StateToken.PietLanguageTag, true, payload!)!;
+        var token = PietStateToken.Encode(
+            "xyz", Esolang.Piet.Parser.LanguageType.Piet,
+            includeSource: true, resume, inputConsumed: 3, out _)!;
 
         var result = await PietMcpTools.StepAsync(state: token);
         await Assert.That(result.Status).IsEqualTo("parse_error");
@@ -510,10 +501,9 @@ public class PietMcpStateTokenTests
 
         var resume = new PietResumeState(
             0, 0, 0, 0, 0, new PietResumeStack([]));
-        var (payload, _) = PietStateTokenPayload.Encode(
-            source, pietPlusPlus: false,
-            includeSource: true, resume, inputConsumed: 0);
-        var token = StateToken.Encode(StateToken.PietLanguageTag, true, payload!)!;
+        var token = PietStateToken.Encode(
+            source, Esolang.Piet.Parser.LanguageType.Piet,
+            includeSource: true, resume, inputConsumed: 0, out _)!;
         var resumed = await PietMcpTools.StepAsync(state: token);
         await Assert.That(resumed.Status).IsEqualTo("invalid_request");
         await Assert.That(resumed.Error).Contains("expands to more than");
@@ -564,4 +554,56 @@ public class PietMcpStateTokenTests
         await Assert.That(result.State).IsNull();
         await Assert.That(result.StateToken).IsNull();
     }
+    [Test]
+    [NotInParallel]
+    public async Task IssueStateToken_PayloadOverLimitReportsReason()
+    {
+        // A state nested past the token limit: capture succeeds but
+        // payload encoding gives up, and issuance reports the reason.
+        var stack = new PietResumeStack([]);
+        for (var i = 0; i < PietStateToken.MaxNestingDepth + 1; i++)
+            stack = new PietResumeStack([new PietResumeValue(stack)]);
+        var program = new Esolang.Piet.Parser.PietProgram(
+            1, 1, [Esolang.Piet.Parser.PietColor.Red]);
+        var context = new PietContext(
+            program, Esolang.Piet.Parser.LanguageType.PietPlusPlus,
+            new PietResumeState(0, 0, 0, 0, 0, stack));
+
+        var (token, reason) = PietMcpTools.IssueStateToken(
+            context,
+            new PietStepState(
+                new PietStepPosition(0, 0), "right", "left", "r0g0b1", 1,
+                null, null,
+                System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone(),
+                1, 0, true),
+            "s", pietPlusPlus: true,
+            includeStateSource: true, inputConsumed: 0);
+        await Assert.That(token).IsNull();
+        await Assert.That(reason).Contains("too large");
+
+        // The snapshot pre-checks reject over-limit parent depth and
+        // standard stack depth without capturing the full state.
+        static PietStepState Snapshot(long stackDepth, int parentDepth)
+            => new(
+                new PietStepPosition(0, 0), "right", "left", "red", 1,
+                null, null,
+                System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone(),
+                stackDepth, parentDepth, true);
+        var (parentToken, parentReason) = PietMcpTools.IssueStateToken(
+            context,
+            Snapshot(0, PietStateToken.MaxParentDepth + 1),
+            "s", pietPlusPlus: true,
+            includeStateSource: true, inputConsumed: 0);
+        await Assert.That(parentToken).IsNull();
+        await Assert.That(parentReason).Contains("too large");
+
+        var (stackToken, stackReason) = PietMcpTools.IssueStateToken(
+            context,
+            Snapshot(PietStateToken.MaxStackElements + 1L, 0),
+            "s", pietPlusPlus: false,
+            includeStateSource: true, inputConsumed: 0);
+        await Assert.That(stackToken).IsNull();
+        await Assert.That(stackReason).Contains("too large");
+    }
+
 }

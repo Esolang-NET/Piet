@@ -254,6 +254,17 @@ public sealed class PietResumeStateTests
             program, LanguageType.PietPlusPlus, withParent);
         await Assert.That(pietPlusPlus.InitialState).IsSameReferenceAs(withParent);
         await Assert.That(new PietContext(program).InitialState).IsNull();
+
+        await AssertThrowsAsync<ArgumentOutOfRangeException>(() =>
+        {
+            _ = new PietContext(program, (LanguageType)9);
+            return Task.CompletedTask;
+        });
+        await AssertThrowsAsync<ArgumentOutOfRangeException>(() =>
+        {
+            _ = new PietContext(program, (LanguageType)9, valid);
+            return Task.CompletedTask;
+        });
     }
 
     [Test]

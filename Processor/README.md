@@ -124,6 +124,18 @@ validates ranges, and the context constructor validates the position
 against the program and rejects nested/parent stacks for standard
 Piet.
 
+The same state also serializes to an opaque state-token string with
+`PietStateToken.Encode` / `PietStateToken.Decode`: the full state
+plus the source (or only its SHA-256 hash), compressed (smallest of
+none/Deflate/Brotli) and base58-encoded, so execution can be handed
+off between calls, processes, or tools — the MCP server's `piet_step`
+and the CLI share this form. Decoding validates the token (format
+version, language, checksum, size and stack-structure limits) and
+rejects corruption, version mismatch, language mismatch, and limit
+excess with distinct `PietStateTokenException` messages. Issuance is
+given up with a reason for a self-containing stack or an over-limit
+state.
+
 ## Current Status
 
 - `PietProcessor` executes parsed `PietProgram` instances.

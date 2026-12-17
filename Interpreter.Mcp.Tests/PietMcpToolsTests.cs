@@ -1153,13 +1153,8 @@ public class PietMcpToolsTests
                 .IsEqualTo("invalid_request");
 
             // A token issued for another language is rejected by name.
-            var otherLanguagePayload = PietStateTokenPayload.Encode(
-                OutputCharProgram('A'), pietPlusPlus: false,
-                includeSource: true,
-                new PietResumeState(0, 0, 0, 0, 0, new PietResumeStack([])),
-                inputConsumed: 0).Payload;
-            var otherLanguageToken = StateToken.Encode(
-                1, includeSource: true, otherLanguagePayload!);
+            // Fixed Brainfuck-tagged envelope token (valid CRC32).
+            const string otherLanguageToken = "4ttygDxRwGVJQb";
             var otherLanguageResult = await client.CallToolAsync(
                 "piet_step",
                 new Dictionary<string, object?> { ["state"] = otherLanguageToken },
