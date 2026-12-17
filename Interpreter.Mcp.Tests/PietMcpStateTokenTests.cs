@@ -309,22 +309,25 @@ public class PietMcpStateTokenTests
     [Test]
     public async Task StepAsync_CraftedEnvelopeErrorsAreRejected()
     {
+        // Envelope malformations share one caller-safe message
+        // from the common decoder; the distinct messages are for
+        // version mismatch, language mismatch, and limit excess.
         var unknownFlags = await PietMcpTools.StepAsync(state: UnknownFlagsToken);
-        await Assert.That(unknownFlags.Error).Contains("unknown flag bits");
+        await Assert.That(unknownFlags.Error).Contains("malformed or corrupted");
 
         var unknownCompression = await PietMcpTools.StepAsync(
             state: UnknownCompressionToken);
         await Assert.That(unknownCompression.Error)
-            .Contains("unknown compression method");
+            .Contains("malformed or corrupted");
 
         var badMagic = await PietMcpTools.StepAsync(state: BadMagicToken);
-        await Assert.That(badMagic.Error).Contains("bad magic");
+        await Assert.That(badMagic.Error).Contains("malformed or corrupted");
 
         var corrupt = await PietMcpTools.StepAsync(state: CorruptDeflateToken);
-        await Assert.That(corrupt.Error).Contains("does not decompress");
+        await Assert.That(corrupt.Error).Contains("malformed or corrupted");
 
         var tampered = await PietMcpTools.StepAsync(state: LanguageTamperedToken);
-        await Assert.That(tampered.Error).Contains("checksum mismatch");
+        await Assert.That(tampered.Error).Contains("malformed or corrupted");
     }
 
     [Test]

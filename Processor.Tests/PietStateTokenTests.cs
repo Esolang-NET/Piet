@@ -1,5 +1,5 @@
 using Esolang.Piet.Parser;
-using System.Text;
+using Esolang.Processor;
 using TUnit.Assertions.Enums;
 
 namespace Esolang.Piet.Processor.Tests;
@@ -7,7 +7,8 @@ namespace Esolang.Piet.Processor.Tests;
 public class PietStateTokenTests
 {
     static async Task AssertStateTokenThrowsAsync(
-        PietStateTokenErrorKind kind, Func<Task> action)
+        PietStateTokenErrorKind kind, Func<Task> action,
+        string? messageContains = null, string? messageExcludes = null)
     {
         PietStateTokenException? caught = null;
         try
@@ -20,159 +21,171 @@ public class PietStateTokenTests
         }
         await Assert.That(caught).IsNotNull();
         await Assert.That(caught!.Kind).IsEqualTo(kind);
+        if (messageContains is not null)
+            await Assert.That(caught.Message).Contains(messageContains);
+        if (messageExcludes is not null)
+            await Assert.That(caught.Message)
+                .DoesNotContain(messageExcludes);
     }
 
     static Task AssertStateTokenThrows(
-        PietStateTokenErrorKind kind, Action action)
+        PietStateTokenErrorKind kind, Action action,
+        string? messageContains = null, string? messageExcludes = null)
         => AssertStateTokenThrowsAsync(kind, () =>
         {
             action();
             return Task.CompletedTask;
-        });
+        }, messageContains, messageExcludes);
 
+    // Tokens issued by the pre-alpha.3 duplicated codec (format
+    // version 1) must keep decoding identically through the shared
+    // Esolang.Processor.Abstractions envelope; re-encoding the
+    // uncompressed states reproduces the same token strings, and
+    // the compressed state round-trips through a re-issued token.
     [Test]
-    public async Task Crc32_KnownVector()
+    public async Task PietStateToken_DecodesPreAlpha3GoldenTokens()
     {
-        await Assert.That(StateTokenEnvelope.Crc32(Encoding.ASCII.GetBytes("123456789")))
-            .IsEqualTo(0xCBF43926u);
-        await Assert.That(StateTokenEnvelope.Crc32([])).IsEqualTo(0u);
+        // Standard Piet, source embedded, inputClosed, stack
+        // [-1, int.MinValue, 42] at (3, 4) dp 2 cc 1, 12345 steps,
+        // 99 input consumed, 10x8.
+        const string standardToken =
+            "7vCM7LXd8cJNJnRhnV77WarmBeKK1AhyLCDK3MEEPVy9DJCF";
+        var standard = PietStateToken.Decode(standardToken);
+        await Assert.That(standard.Source).IsEqualTo("source");
+        await Assert.That(standard.Language).IsEqualTo(LanguageType.Piet);
+        await Assert.That(standard.InputConsumed).IsEqualTo(99);
+        await Assert.That(standard.InputClosed).IsTrue();
+        await Assert.That(standard.Width).IsEqualTo(10);
+        await Assert.That(standard.Height).IsEqualTo(8);
+        await Assert.That(standard.Resume.X).IsEqualTo(3);
+        await Assert.That(standard.Resume.Y).IsEqualTo(4);
+        await Assert.That(standard.Resume.DirectionPointer).IsEqualTo(2);
+        await Assert.That(standard.Resume.CodelChooser).IsEqualTo(1);
+        await Assert.That(standard.Resume.Steps).IsEqualTo(12345);
+        await Assert.That(standard.Resume.Stack.Values[0].IntValue)
+            .IsEqualTo(-1);
+        await Assert.That(standard.Resume.Stack.Values[1].IntValue)
+            .IsEqualTo(int.MinValue);
+        await Assert.That(standard.Resume.Stack.Values[2].IntValue)
+            .IsEqualTo(42);
+        var reissued = PietStateToken.Encode(
+            "source", LanguageType.Piet, includeSource: true,
+            standard.Resume, standard.InputConsumed,
+            standard.InputClosed, standard.Width, standard.Height,
+            out var reason);
+        await Assert.That(reason).IsNull();
+        await Assert.That(reissued).IsEqualTo(standardToken);
+
+        // Piet++, hash-only, graph stack with sharing and a parent.
+        const string graphToken =
+            "CE1FM7xTgYsmvc3tEK9wnnfTeJBMT1uGqLJi2TAT33qiH3J96EzDvXoFiPYpztoT3Vo";
+        var graph = PietStateToken.Decode(graphToken);
+        await Assert.That(graph.Source).IsNull();
+        await Assert.That(graph.Language)
+            .IsEqualTo(LanguageType.PietPlusPlus);
+        await Assert.That(graph.SourceHash!.AsSpan().SequenceEqual(
+            PietStateToken.ComputeSourceHash(
+                "pp", LanguageType.PietPlusPlus))).IsTrue();
+        await Assert.That(graph.InputClosed).IsFalse();
+        await Assert.That(graph.Width).IsEqualTo(4);
+        await Assert.That(graph.Height).IsEqualTo(3);
+        await Assert.That(graph.Resume.Steps).IsEqualTo(7);
+        await Assert.That(graph.Resume.ParentStacks.Count).IsEqualTo(1);
+        await Assert.That(graph.Resume.ParentStacks[0].Values[0].Stack)
+            .IsSameReferenceAs(graph.Resume.Stack);
+        await Assert.That(graph.Resume.Stack.Values[0].Stack)
+            .IsSameReferenceAs(graph.Resume.Stack.Values[1].Stack);
+        await Assert.That(
+            graph.Resume.Stack.Values[0].Stack!.Values[0].IntValue)
+            .IsEqualTo(5);
+        var graphReissued = PietStateToken.Encode(
+            "pp", LanguageType.PietPlusPlus, includeSource: false,
+            graph.Resume, graph.InputConsumed, graph.InputClosed,
+            graph.Width, graph.Height, out var graphReason);
+        await Assert.That(graphReason).IsNull();
+        await Assert.That(graphReissued).IsEqualTo(graphToken);
+
+        // A large compressible embedded source (compressed
+        // envelope): 5,000 'a' characters, empty stack, 10x8.
+        var big = PietStateToken.Decode(
+            "XXo5kyLPfEUffeBAKcPVeFvYgAwunfNHfjBw5wsDq7jK1vSVz");
+        await Assert.That(big.Source).IsEqualTo(new string('a', 5000));
+        await Assert.That(big.Language).IsEqualTo(LanguageType.Piet);
+        await Assert.That(big.InputConsumed).IsEqualTo(0);
+        await Assert.That(big.InputClosed).IsFalse();
+        await Assert.That(big.Resume.X).IsEqualTo(0);
+        await Assert.That(big.Resume.Y).IsEqualTo(0);
+        await Assert.That(big.Resume.DirectionPointer).IsEqualTo(0);
+        await Assert.That(big.Resume.CodelChooser).IsEqualTo(0);
+        await Assert.That(big.Resume.Steps).IsEqualTo(0);
+        await Assert.That(big.Resume.Stack.Values.Count).IsEqualTo(0);
+        await Assert.That(big.Width).IsEqualTo(10);
+        await Assert.That(big.Height).IsEqualTo(8);
+        var bigReissued = PietStateToken.Encode(
+            big.Source!, big.Language, includeSource: true,
+            big.Resume, big.InputConsumed, big.InputClosed,
+            big.Width, big.Height, out var bigReason);
+        await Assert.That(bigReason).IsNull();
+        var bigRoundTrip = PietStateToken.Decode(bigReissued!);
+        await Assert.That(bigRoundTrip.Source).IsEqualTo(big.Source);
+        await Assert.That(bigRoundTrip.Width).IsEqualTo(big.Width);
+        await Assert.That(bigRoundTrip.Height).IsEqualTo(big.Height);
     }
 
     [Test]
-    public async Task Base58_KnownVectorsAndLeadingZeros()
+    public async Task PietStateToken_DecodeRejectsEnvelopeErrors()
     {
-        await Assert.That(StateTokenEnvelope.Base58Encode([])).IsEqualTo(string.Empty);
-        await Assert.That(StateTokenEnvelope.Base58Encode([0])).IsEqualTo("1");
-        await Assert.That(StateTokenEnvelope.Base58Encode([0, 0, 0])).IsEqualTo("111");
-        await Assert.That(StateTokenEnvelope.Base58Encode(Encoding.ASCII.GetBytes("hello world")))
-            .IsEqualTo("StV1DL6CwTryKyV");
-        await Assert.That(StateTokenEnvelope.Base58Encode([0, 0, 1])).IsEqualTo("112");
-        // 32 needs one digit although the bit-length estimate says two.
-        await Assert.That(StateTokenEnvelope.Base58Encode([32])).IsEqualTo("Z");
-
-        await Assert.That(StateTokenEnvelope.Base58Decode("", CancellationToken.None))
-            .IsEmpty();
-        await Assert.That(StateTokenEnvelope.Base58Decode("111", CancellationToken.None))
-            .IsEquivalentTo((byte[])[0, 0, 0]);
-        await Assert.That(StateTokenEnvelope.Base58Decode("112", CancellationToken.None))
-            .IsEquivalentTo((byte[])[0, 0, 1]);
-        await Assert.That(Encoding.ASCII.GetString(
-            StateTokenEnvelope.Base58Decode("StV1DL6CwTryKyV", CancellationToken.None)))
-            .IsEqualTo("hello world");
-    }
-
-    [Test]
-    [NotInParallel]
-    public async Task Base58_RoundTripsVariousSizes()
-    {
-        var random = new Random(1234);
-        foreach (var size in new[] { 1, 2, 9, 10, 11, 57, 100, 1000, 20000 })
-        {
-            var data = new byte[size];
-            random.NextBytes(data);
-            var encoded = StateTokenEnvelope.Base58Encode(data);
-            var decoded = StateTokenEnvelope.Base58Decode(encoded, CancellationToken.None);
-            await Assert.That(decoded).IsEquivalentTo(data);
-        }
-
-        // Leading zero bytes survive the round trip.
-        var withZeros = new byte[] { 0, 0, 0, 5, 6, 7 };
-        await Assert.That(StateTokenEnvelope.Base58Decode(
-            StateTokenEnvelope.Base58Encode(withZeros), CancellationToken.None))
-            .IsEquivalentTo(withZeros);
-    }
-
-    [Test]
-    public async Task Base58_InvalidCharactersRejected()
-    {
-        foreach (var token in new[] { "0", "O", "I", "l", "abc!", "あ" })
+        // Garbage / corrupted tokens are malformed, never echoing
+        // token content.
+        foreach (var garbage in new[] { "0OIl", "hello", "1111" })
         {
             await AssertStateTokenThrows(
                 PietStateTokenErrorKind.Malformed,
-                () => StateTokenEnvelope.Base58Decode(token, CancellationToken.None));
+                () => PietStateToken.Decode(garbage),
+                messageContains: "malformed or corrupted",
+                messageExcludes: garbage);
         }
-    }
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.Malformed,
+            () => PietStateToken.Decode(""),
+            messageContains: "malformed or corrupted");
 
-    [Test]
-    public async Task Base58Decode_CancellationThrows()
-    {
-        var data = new byte[5000];
-        new Random(7).NextBytes(data);
-        var token = StateTokenEnvelope.Base58Encode(data);
-        using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
+        // Crafted envelope tokens (valid CRC32, one zero payload
+        // byte) for other languages and an unknown language tag.
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.LanguageMismatch,
+            () => PietStateToken.Decode("4ttygDxRwGVJQb"),
+            messageContains: "is for Brainfuck, not Piet");
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.LanguageMismatch,
+            () => PietStateToken.Decode("4ttygJMPhQmvES"),
+            messageContains: "is for Funge, not Piet");
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.LanguageMismatch,
+            () => PietStateToken.Decode("4ttygXYGwMH4YH"),
+            messageContains: "is for a different language, not Piet");
 
-        var cancelled = false;
-        try
-        {
-            StateTokenEnvelope.Base58Decode(token, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            cancelled = true;
-        }
-        await Assert.That(cancelled).IsTrue();
+        // Format version 2.
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.VersionMismatch,
+            () => PietStateToken.Decode("4ttyqxpvejuVfq"),
+            messageContains: "unsupported format version");
+
+        // Over the token length cap.
+        await AssertStateTokenThrows(
+            PietStateTokenErrorKind.LimitExceeded,
+            () => PietStateToken.Decode(
+                new string('2', PietStateToken.MaxTokenLength + 1)),
+            messageContains: "exceeds the maximum length");
     }
 
     [Test]
     [NotInParallel]
-    public async Task Envelope_RoundTripsAndSelectsCompression()
+    public async Task PietStateToken_DecodeRejectsExpandedPayloadOverLimit()
     {
-        // Small incompressible payload: no compression wins.
-        var small = new byte[] { 1, 2, 3, 4, 5 };
-        var smallToken = StateTokenEnvelope.Encode(2, includeSource: true, small)!;
-        var (smallInclude, smallPayload) = StateTokenEnvelope.Decode(
-            smallToken, 2, CancellationToken.None);
-        await Assert.That(smallInclude).IsTrue();
-        await Assert.That(smallPayload).IsEquivalentTo(small);
-        var smallData = StateTokenEnvelope.Base58Decode(smallToken, CancellationToken.None);
-        await Assert.That(smallData[4] & 0b11).IsEqualTo(0);
-
-        // Large compressible payload: a compressed form wins and the
-        // token is far shorter than the payload.
-        var large = new byte[100_000];
-        Array.Fill(large, (byte)'a');
-        var largeToken = StateTokenEnvelope.Encode(2, includeSource: false, large)!;
-        await Assert.That(largeToken.Length).IsLessThan(1000);
-        var (largeInclude, largePayload) = StateTokenEnvelope.Decode(
-            largeToken, 2, CancellationToken.None);
-        await Assert.That(largeInclude).IsFalse();
-        await Assert.That(largePayload).IsEquivalentTo(large);
-        var largeData = StateTokenEnvelope.Base58Decode(largeToken, CancellationToken.None);
-        await Assert.That(largeData[4] & 0b11).IsNotEqualTo(0);
-
-        // Medium payload exercises the middle Brotli quality tier.
-        var medium = new byte[200_000];
-        new Random(3).NextBytes(medium.AsSpan(0, 1000));
-        for (var i = 1000; i < medium.Length; i++)
-            medium[i] = medium[i % 1000];
-        var mediumToken = StateTokenEnvelope.Encode(2, includeSource: true, medium);
-        await Assert.That(mediumToken).IsNotNull();
-        var (_, mediumPayload) = StateTokenEnvelope.Decode(
-            mediumToken!, 2, CancellationToken.None);
-        await Assert.That(mediumPayload).IsEquivalentTo(medium);
-    }
-
-    [Test]
-    [NotInParallel]
-    public async Task Envelope_TooLargeCompressedPayloadReturnsNull()
-    {
-        var payload = new byte[200_000];
-        new Random(9).NextBytes(payload);
-        await Assert.That(StateTokenEnvelope.Encode(2, true, payload)).IsNull();
-    }
-
-    [Test]
-    [NotInParallel]
-    public async Task Envelope_ExpandedPayloadOverLimitRejected()
-    {
-        // Issuance refuses a payload past the expanded-size cap even
-        // though it would compress to almost nothing, so an issued
-        // token always decodes.
-        var payload = new byte[StateTokenEnvelope.MaxPayloadLength + 1];
-        await Assert.That(StateTokenEnvelope.Encode(2, true, payload)).IsNull();
-
-        // A crafted token expanding past the cap is rejected.
+        // A crafted token expanding past the payload cap is
+        // rejected as limit excess, not malformed.
+        var payload = new byte[PietStateToken.MaxPayloadLength + 1];
         using var compressed = new MemoryStream();
         using (var stream = new System.IO.Compression.DeflateStream(
             compressed, System.IO.Compression.CompressionLevel.Optimal,
@@ -182,111 +195,90 @@ public class PietStateTokenTests
         data[0] = (byte)'E';
         data[1] = (byte)'S';
         data[2] = 1;
-        data[3] = 2;
+        data[3] = (byte)StateTokenLanguage.Piet;
         data[4] = 0b101;
         compressed.ToArray().CopyTo(data, 5);
-        var crc = StateTokenEnvelope.Crc32(data.AsSpan(0, data.Length - 4));
+        var crc = StateTokenFormat.Crc32(data.AsSpan(0, data.Length - 4));
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
             data.AsSpan(^4), crc);
-        var token = StateTokenEnvelope.Base58Encode(data);
+        var token = StateTokenBase58.Encode(data);
         await AssertStateTokenThrows(
             PietStateTokenErrorKind.LimitExceeded,
-            () => StateTokenEnvelope.Decode(token, 2, CancellationToken.None));
+            () => PietStateToken.Decode(token),
+            messageContains: "expands beyond the maximum state size");
     }
 
     [Test]
-    public async Task Envelope_BrotliCorruptPayloadRejected()
+    [NotInParallel]
+    public async Task PietStateToken_EncodeGivesUpOnOversizedTokens()
     {
-        // Brotli method with garbage payload and a valid checksum.
-        var data = new byte[5 + 4 + 4];
-        data[0] = (byte)'E';
-        data[1] = (byte)'S';
-        data[2] = 1;
-        data[3] = 2;
-        data[4] = 0b110;
-        data[5] = 0xFF;
-        data[6] = 0xFF;
-        data[7] = 0xFF;
-        data[8] = 0xFF;
-        var crc = StateTokenEnvelope.Crc32(data.AsSpan(0, 9));
-        data[9] = (byte)crc;
-        data[10] = (byte)(crc >> 8);
-        data[11] = (byte)(crc >> 16);
-        data[12] = (byte)(crc >> 24);
-        var token = StateTokenEnvelope.Base58Encode(data);
+        var resume = new PietResumeState(
+            0, 0, 0, 0, 0, new PietResumeStack([]));
 
-        await AssertStateTokenThrows(
-            PietStateTokenErrorKind.Malformed,
-            () => StateTokenEnvelope.Decode(token, 2, CancellationToken.None));
+        // An incompressible embedded source whose compressed form
+        // exceeds the issuance cap gives up instead of issuing a
+        // huge token; hash-only issuance still works.
+        var random = new Random(9);
+        var source = new string(
+            [.. Enumerable.Range(0, 200_000)
+                .Select(_ => (char)random.Next(32, 127))]);
+        var token = PietStateToken.Encode(
+            source, LanguageType.Piet, includeSource: true,
+            resume, 0, false, 10, 8, out var reason);
+        await Assert.That(token).IsNull();
+        await Assert.That(reason).Contains("too large");
+        token = PietStateToken.Encode(
+            source, LanguageType.Piet, includeSource: false,
+            resume, 0, false, 10, 8, out reason);
+        await Assert.That(token).IsNotNull();
+        await Assert.That(reason).IsNull();
+
+        // A payload past the expanded-size cap is never issued,
+        // however well it would compress: the maximum stack of
+        // 5-byte varints expands beyond 16 MB.
+        var wide = new PietResumeState(
+            0, 0, 0, 0, 0,
+            new PietResumeStack(
+                [.. Enumerable.Repeat(
+                    new PietResumeValue(int.MaxValue),
+                    PietStateTokenPayload.MaxStackElements)]));
+        token = PietStateToken.Encode(
+            "s", LanguageType.Piet, includeSource: true,
+            wide, 0, false, 10, 8, out reason);
+        await Assert.That(token).IsNull();
+        await Assert.That(reason).Contains("too large");
     }
 
     [Test]
-    public async Task PayloadWriterReader_RoundTrips()
+    public async Task PietPayload_DecodeRejectsTruncatedAndBadStrings()
     {
-        var writer = new StateTokenPayloadWriter();
-        foreach (var value in new ulong[]
-            { 0, 1, 127, 128, 300, 16384, uint.MaxValue, ulong.MaxValue })
-            writer.WriteUnsigned(value);
-        foreach (var value in new long[]
-            { 0, -1, 1, -64, 63, int.MinValue, int.MaxValue, long.MinValue, long.MaxValue })
-            writer.WriteSigned(value);
-        writer.WriteString("ascii-piet++");
-        writer.WriteString(string.Empty);
-        writer.WriteBytes([9, 8, 7]);
+        // Empty payload: the format tag itself is missing.
+        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
+            () => PietStateTokenPayload.Decode(true, []));
 
-        var reader = new StateTokenPayloadReader(writer.ToArray());
-        foreach (var value in new ulong[]
-            { 0, 1, 127, 128, 300, 16384, uint.MaxValue, ulong.MaxValue })
-            await Assert.That(reader.ReadUnsigned()).IsEqualTo(value);
-        foreach (var value in new long[]
-            { 0, -1, 1, -64, 63, int.MinValue, int.MaxValue, long.MinValue, long.MaxValue })
-            await Assert.That(reader.ReadSigned()).IsEqualTo(value);
-        await Assert.That(reader.ReadString(100)).IsEqualTo("ascii-piet++");
-        await Assert.That(reader.ReadString(100)).IsEqualTo(string.Empty);
-        await Assert.That(reader.ReadBytes(3)).IsEquivalentTo((byte[])[9, 8, 7]);
-        reader.EnsureFullyConsumed();
-        await Assert.That(reader.Remaining).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task PayloadReader_RejectsMalformedInput()
-    {
-        // Truncated varint.
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([0x80]).ReadUnsigned());
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([]).ReadUnsigned());
-        // Overlong varint (0 encoded in two bytes).
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([0x80, 0x00]).ReadUnsigned());
-        // Overflowing varint (tenth byte too large / continuation).
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader(
-                [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02])
-                .ReadUnsigned());
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader(
-                [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])
-                .ReadUnsigned());
-        // String longer than the caller's limit.
-        var longString = new StateTokenPayloadWriter();
-        longString.WriteString("0123456789");
+        // Embedded source beyond the byte cap.
+        var longSource = new StateTokenPayloadWriter();
+        longSource.WriteUnsigned(0);
+        longSource.WriteString(
+            new string('a', PietStateToken.MaxSourceLength + 1));
         await AssertStateTokenThrows(PietStateTokenErrorKind.LimitExceeded,
-            () => new StateTokenPayloadReader(longString.ToArray()).ReadString(5));
-        // String length beyond the remaining payload.
+            () => PietStateTokenPayload.Decode(true, longSource.ToArray()));
+
+        // Invalid UTF-8 in the embedded source.
+        var badUtf8 = new StateTokenPayloadWriter();
+        badUtf8.WriteUnsigned(0);
+        badUtf8.WriteUnsigned(1);
+        badUtf8.WriteRawBytes([0xFF]);
         await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([10, (byte)'a']).ReadString(100));
-        // Invalid UTF-8.
+            () => PietStateTokenPayload.Decode(true, badUtf8.ToArray()));
+
+        // Hash-only payload truncated inside the source hash.
+        var truncatedHash = new StateTokenPayloadWriter();
+        truncatedHash.WriteUnsigned(0);
+        truncatedHash.WriteRawBytes([1, 2, 3]);
         await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([1, 0xFF]).ReadString(100));
-        // Raw bytes beyond the remaining payload.
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            () => new StateTokenPayloadReader([1]).ReadBytes(2));
-        // Trailing bytes.
-        var trailing = new StateTokenPayloadReader([1, 2]);
-        trailing.ReadUnsigned();
-        await AssertStateTokenThrows(PietStateTokenErrorKind.Malformed,
-            trailing.EnsureFullyConsumed);
+            () => PietStateTokenPayload.Decode(
+                false, truncatedHash.ToArray()));
     }
 
     [Test]

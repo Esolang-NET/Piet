@@ -1,4 +1,5 @@
 using Esolang.Piet.Parser;
+using Esolang.Processor;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -114,10 +115,10 @@ public sealed record PietStateTokenData(
 public static class PietStateToken
 {
     /// <summary>Maximum accepted token length in characters.</summary>
-    public const int MaxTokenLength = StateTokenEnvelope.MaxTokenLength;
+    public const int MaxTokenLength = StateTokenFormat.MaxTokenLength;
 
     /// <summary>Maximum accepted expanded payload size in bytes.</summary>
-    public const int MaxPayloadLength = StateTokenEnvelope.MaxPayloadLength;
+    public const int MaxPayloadLength = StateTokenFormat.MaxPayloadLength;
 
     /// <summary>Maximum Piet++ stack nodes in a token.</summary>
     public const int MaxStackNodes = PietStateTokenPayload.MaxStackNodes;
@@ -150,6 +151,12 @@ public static class PietStateToken
     internal const int MaxSourceLength = 1_000_000;
     internal const long MaxStepsAdvance = 100_000_000;
     internal const long MaxInputAdvance = 65_536;
+
+    // Largest compressed payload a token is issued for. Beyond this
+    // the token would be over ~175,000 characters (and base58
+    // encoding it disproportionately slow), so issuance is given up
+    // instead; embedding less (hash-only source) usually avoids it.
+    const int MaxIssuedCompressedLength = 128 * 1024;
 
     /// <summary>
     /// The source hash stored in hash-only tokens: the first
@@ -271,13 +278,30 @@ public static class PietStateToken
             unavailableReason = reason;
             return null;
         }
-        var token = StateTokenEnvelope.Encode(
-            StateTokenEnvelope.PietLanguageTag, includeSource, payload,
+        // Never issue a token Decode would reject for expanding
+        // beyond the payload cap, however well it compresses, and
+        // give up on a compressed form too large for a practical
+        // token (see MaxIssuedCompressedLength). The envelope
+        // itself (magic, version, language tag, flags, CRC32,
+        // smallest-of none/Deflate/Brotli compression, base58) is
+        // the shared Esolang.Processor.Abstractions format; only
+        // the payload above is Piet-specific.
+        if (payload.Length > MaxPayloadLength)
+        {
+            unavailableReason = PietStateTokenPayload.TooLargeReason();
+            return null;
+        }
+        var envelope = StateTokenFormat.EncodeEnvelope(
+            StateTokenLanguage.Piet, includeSource, payload,
             cancellationToken);
-        unavailableReason = token is null
-            ? PietStateTokenPayload.TooLargeReason()
-            : null;
-        return token;
+        if (envelope.Length - StateTokenFormat.EnvelopeOverhead
+            > MaxIssuedCompressedLength)
+        {
+            unavailableReason = PietStateTokenPayload.TooLargeReason();
+            return null;
+        }
+        unavailableReason = null;
+        return StateTokenBase58.Encode(envelope, cancellationToken);
     }
 
     /// <summary>
@@ -704,8 +728,12 @@ public static class PietStateToken
         string token, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(token);
-        var (includeSource, payload) = StateTokenEnvelope.Decode(
-            token, StateTokenEnvelope.PietLanguageTag, cancellationToken);
+        if (!StateTokenFormat.TryDecode(
+                token, StateTokenLanguage.Piet,
+                out var payload, out var includeSource,
+                out var actualLanguage, out var error,
+                cancellationToken))
+            throw EnvelopeError(token, actualLanguage, error);
         var data = PietStateTokenPayload.Decode(
             includeSource, payload, cancellationToken);
         return new PietStateTokenData(
@@ -725,6 +753,38 @@ public static class PietStateToken
             throw new ArgumentOutOfRangeException(
                 nameof(language), language, "Unknown language variant.");
     }
+
+    // Maps the shared envelope decoder's error to the Piet
+    // exception kinds, keeping the distinct caller-safe messages
+    // for corruption, version mismatch, language mismatch, and
+    // limit excess. The message never contains token content.
+    static PietStateTokenException EnvelopeError(
+        string token, StateTokenLanguage actualLanguage,
+        StateTokenError error)
+        => error switch
+        {
+            StateTokenError.VersionMismatch => new(
+                PietStateTokenErrorKind.VersionMismatch,
+                "The state token uses an unsupported format version."),
+            StateTokenError.LanguageMismatch => new(
+                PietStateTokenErrorKind.LanguageMismatch,
+                $"The state token is for {LanguageName(actualLanguage)}, not Piet."),
+            StateTokenError.LimitExceeded => new(
+                PietStateTokenErrorKind.LimitExceeded,
+                token.Length > MaxTokenLength
+                    ? $"The state token exceeds the maximum length of {MaxTokenLength} characters."
+                    : "The state token expands beyond the maximum state size."),
+            _ => new(
+                PietStateTokenErrorKind.Malformed,
+                "The state token is malformed or corrupted."),
+        };
+
+    static string LanguageName(StateTokenLanguage language) => language switch
+    {
+        StateTokenLanguage.Brainfuck => "Brainfuck",
+        StateTokenLanguage.Funge => "Funge",
+        _ => "a different language",
+    };
 }
 
 /// <summary>
@@ -814,7 +874,7 @@ static class PietStateTokenPayload
         if (includeSource)
             writer.WriteString(source);
         else
-            writer.WriteBytes(ComputeSourceHash(source, pietPlusPlus));
+            writer.WriteRawBytes(ComputeSourceHash(source, pietPlusPlus));
         writer.WriteUnsigned((ulong)width);
         writer.WriteUnsigned((ulong)height);
         writer.WriteUnsigned((ulong)resume.X);
@@ -963,16 +1023,16 @@ static class PietStateTokenPayload
         CancellationToken cancellationToken = default)
     {
         var reader = new StateTokenPayloadReader(payload);
-        var formatTag = reader.ReadUnsigned();
+        var formatTag = ReadUnsigned(reader);
         if (formatTag > 1)
             throw Malformed("The state token contains an unknown format tag.");
         var pietPlusPlus = formatTag == 1;
         var source = includeSource
-            ? reader.ReadString(PietStateToken.MaxSourceLength)
+            ? ReadSourceString(reader)
             : null;
         var sourceHash = includeSource
             ? null
-            : reader.ReadBytes(SourceHashLength);
+            : ReadRawBytes(reader, SourceHashLength);
 
         var width = ReadDimension(reader, "width");
         var height = ReadDimension(reader, "height");
@@ -984,26 +1044,27 @@ static class PietStateTokenPayload
         var y = ReadPosition(reader, "y");
         if (y >= height)
             throw Malformed("The state token position is outside the program dimensions.");
-        var directionPointer = reader.ReadUnsigned();
+        var directionPointer = ReadUnsigned(reader);
         if (directionPointer > 3)
             throw Malformed("The state token contains an out-of-range direction pointer.");
-        var codelChooser = reader.ReadUnsigned();
+        var codelChooser = ReadUnsigned(reader);
         if (codelChooser > 1)
             throw Malformed("The state token contains an out-of-range codel chooser.");
-        var steps = reader.ReadUnsigned();
+        var steps = ReadUnsigned(reader);
         if (steps > (ulong)(long.MaxValue - PietStateToken.MaxStepsAdvance))
             throw Limit("The state token step count exceeds the maximum.");
-        var inputConsumed = reader.ReadUnsigned();
+        var inputConsumed = ReadUnsigned(reader);
         if (inputConsumed > (ulong)(long.MaxValue - PietStateToken.MaxInputAdvance))
             throw Limit("The state token input count exceeds the maximum.");
-        var inputClosed = reader.ReadUnsigned();
+        var inputClosed = ReadUnsigned(reader);
         if (inputClosed > 1)
             throw Malformed("The state token contains an unknown input-closed flag.");
 
         var resume = pietPlusPlus
             ? ReadGraphStack(reader, x, y, (int)directionPointer, (int)codelChooser, (long)steps, cancellationToken)
             : ReadStandardStack(reader, x, y, (int)directionPointer, (int)codelChooser, (long)steps, cancellationToken);
-        reader.EnsureFullyConsumed();
+        if (!reader.AtEnd)
+            throw Malformed("The state token payload has trailing bytes.");
         return new PietTokenData(
             source, pietPlusPlus, sourceHash, resume, (long)inputConsumed,
             inputClosed == 1, width, height);
@@ -1011,7 +1072,7 @@ static class PietStateTokenPayload
 
     static int ReadDimension(StateTokenPayloadReader reader, string axis)
     {
-        var value = reader.ReadUnsigned();
+        var value = ReadUnsigned(reader);
         if (value == 0)
             throw Malformed($"The state token contains a zero program {axis}.");
         if (value > PietStateToken.MaxProgramCodels)
@@ -1021,7 +1082,7 @@ static class PietStateTokenPayload
 
     static int ReadPosition(StateTokenPayloadReader reader, string axis)
     {
-        var value = reader.ReadUnsigned();
+        var value = ReadUnsigned(reader);
         if (value > int.MaxValue)
             throw Malformed($"The state token contains an out-of-range {axis} position.");
         return (int)value;
@@ -1032,7 +1093,7 @@ static class PietStateTokenPayload
         int x, int y, int directionPointer, int codelChooser, long steps,
         CancellationToken cancellationToken)
     {
-        var count = reader.ReadUnsigned();
+        var count = ReadUnsigned(reader);
         if (count > MaxStackElements)
             throw Limit("The state token stack exceeds the maximum size.");
         if (count > (ulong)reader.Remaining)
@@ -1054,7 +1115,7 @@ static class PietStateTokenPayload
         int x, int y, int directionPointer, int codelChooser, long steps,
         CancellationToken cancellationToken)
     {
-        var nodeCount = reader.ReadUnsigned();
+        var nodeCount = ReadUnsigned(reader);
         if (nodeCount > MaxStackNodes)
             throw Limit("The state token stack exceeds the maximum size.");
         if (nodeCount == 0)
@@ -1072,7 +1133,7 @@ static class PietStateTokenPayload
         foreach (var node in nodes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var count = reader.ReadUnsigned();
+            var count = ReadUnsigned(reader);
             if (count > (ulong)(MaxStackElements - totalElements))
                 throw Limit("The state token stack exceeds the maximum size.");
             totalElements += (long)count;
@@ -1084,7 +1145,7 @@ static class PietStateTokenPayload
             {
                 if ((i & 0x3FF) == 0)
                     cancellationToken.ThrowIfCancellationRequested();
-                var tag = reader.ReadUnsigned();
+                var tag = ReadUnsigned(reader);
                 if (tag == 0)
                     node.MutableValues.Add(new PietResumeValue(ReadStackInt(reader)));
                 else if (tag == 1)
@@ -1096,7 +1157,7 @@ static class PietStateTokenPayload
         }
 
         var current = nodes[ReadNodeIndex(reader, nodes.Length)];
-        var parentCount = reader.ReadUnsigned();
+        var parentCount = ReadUnsigned(reader);
         if (parentCount > MaxParentDepth)
             throw Limit("The state token parent depth exceeds the maximum.");
         if (parentCount > (ulong)reader.Remaining)
@@ -1112,7 +1173,7 @@ static class PietStateTokenPayload
 
     static int ReadNodeIndex(StateTokenPayloadReader reader, int nodeCount)
     {
-        var index = reader.ReadUnsigned();
+        var index = ReadUnsigned(reader);
         if (index >= (ulong)nodeCount)
             throw Malformed("The state token contains an out-of-range stack reference.");
         return (int)index;
@@ -1120,7 +1181,7 @@ static class PietStateTokenPayload
 
     static int ReadStackInt(StateTokenPayloadReader reader)
     {
-        var value = reader.ReadSigned();
+        var value = ReadSigned(reader);
         if (value is < int.MinValue or > int.MaxValue)
             throw Malformed("The state token contains an out-of-range stack integer.");
         return (int)value;
@@ -1179,6 +1240,38 @@ static class PietStateTokenPayload
         if (depths.Count != nodes.Length)
             throw Malformed("The state token contains unreachable stack nodes.");
     }
+
+    // Throwing adapters over the shared payload reader: the
+    // primitive encodings and their validation (canonical varints,
+    // strict UTF-8, lengths bounded by the remaining payload) come
+    // from Esolang.Processor.Abstractions; only the mapping to
+    // PietStateTokenException kinds/messages is Piet's.
+    static ulong ReadUnsigned(StateTokenPayloadReader reader)
+        => reader.TryReadUnsigned(out var value)
+            ? value
+            : throw Malformed(
+                "The state token payload is truncated or contains an invalid integer.");
+
+    static long ReadSigned(StateTokenPayloadReader reader)
+        => reader.TryReadSigned(out var value)
+            ? value
+            : throw Malformed(
+                "The state token payload is truncated or contains an invalid integer.");
+
+    static string ReadSourceString(StateTokenPayloadReader reader)
+    {
+        if (reader.TryReadString(
+                PietStateToken.MaxSourceLength, out var value, out var error))
+            return value;
+        throw error == StateTokenError.LimitExceeded
+            ? Limit("The state token contains a string beyond the maximum length.")
+            : Malformed("The state token payload is truncated or contains an invalid string.");
+    }
+
+    static byte[] ReadRawBytes(StateTokenPayloadReader reader, int count)
+        => reader.TryReadRawBytes(count, out var value)
+            ? value
+            : throw Malformed("The state token payload is truncated.");
 
     static PietStateTokenException Malformed(string message)
         => new(PietStateTokenErrorKind.Malformed, message);
