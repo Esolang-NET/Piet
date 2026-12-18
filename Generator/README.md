@@ -134,6 +134,16 @@ attribute argument's default value, so explicitly passing
 `PietImage` likewise supplies the default codel size, which the
 attribute's `codelSize` argument overrides when positive.
 
+Invalid codel size / language specifications are ignored in favor of
+the fallback value, with a warning: `PT0015` for a codel size that is
+not a positive integer (a negative attribute `codelSize`, non-positive
+or unparsable `CodelSize` metadata, or an invalid or duplicate data
+URL `codel-size` parameter; attribute `codelSize: 0` is the
+unspecified sentinel and does not warn) and `PT0016` for an undefined
+attribute `language` value or `Language` metadata other than `Piet` /
+`PietPlusPlus`. A data URL with an unsupported media type or no `,`
+separator reports the `PT0014` error for that method instead.
+
 ## Features
 
 - Resolves Piet image paths from `PietImage` items.
@@ -166,7 +176,8 @@ When the analyzed Piet program requires I/O, the method signature should expose 
   Input mechanism means `string` / `string?`, `System.IO.TextReader`, or `System.IO.Pipelines.PipeReader`.
 
 Both diagnostics (and `PT0010`, input provided but not
-required) have **Hidden** severity by default: they do not
+required, and `PT0017`, a `TextWriter` / `PipeWriter` output
+parameter provided but not required) have **Hidden** severity by default: they do not
 appear in build output, and generation still succeeds — but if
 execution actually reaches an output command with no output
 mechanism, or an input command with no input mechanism, the
@@ -425,8 +436,8 @@ partial class PietSample
 
 ## Language Version
 
-- Generated code expects C# 8.0 or later features (for example, async iterators and nullable context directives).
-- If the consumer project language version is lower than C# 8.0, the generator reports `PT0012` as a warning.
+- Generated code expects C# 9.0 or later features (for example, extended partial methods and `is not` patterns, on top of async iterators and nullable context directives).
+- If the consumer project language version is lower than C# 9.0, the generator reports `PT0012` as a warning.
 
 ## Logger Support
 
@@ -536,8 +547,12 @@ For a concrete sample project and runnable examples, see [samples/Generator.UseC
 | [PT0009](Rules/PT0009.md) | Duplicate image path mapping (Warning; the first matching entry is used). |
 | [PT0010](Rules/PT0010.md) | Input interface provided but not required (Hidden). |
 | [PT0011](Rules/PT0011.md) | String or byte-sequence return type conflicts with explicit output parameter (`TextWriter`/`PipeWriter`). |
-| [PT0012](Rules/PT0012.md) | Consumer language version may be too low (C# 8.0 or later is recommended). |
+| [PT0012](Rules/PT0012.md) | Consumer language version may be too low (C# 9.0 or later is recommended). |
 | [PT0013](Rules/PT0013.md) | Method must be partial. |
+| [PT0014](Rules/PT0014.md) | Invalid data URL (unsupported media type, or no `,` separator). |
+| [PT0015](Rules/PT0015.md) | Invalid codel size specification (Warning; the fallback value is used). |
+| [PT0016](Rules/PT0016.md) | Invalid language specification (Warning; the fallback language is used). |
+| [PT0017](Rules/PT0017.md) | Output interface provided but not required (Hidden). |
 
 ## See also
 
