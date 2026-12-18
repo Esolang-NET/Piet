@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Esolang.Piet.Generator`: nullable reader/writer parameters (`TextReader?` / `PipeReader?` / `TextWriter?` / `PipeWriter?`) no longer produce CS8602/CS8604 warnings in the generated code; a null argument is treated like `TextReader.Null` / `TextWriter.Null` (input reads as EOF, output is discarded) instead of throwing at runtime.
+
 ## [4.0.0] - 2026-12-18
 
 This is the stable 4.0.0 release. It consolidates the 4.0.0 prerelease line

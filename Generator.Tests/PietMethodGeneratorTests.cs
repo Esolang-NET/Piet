@@ -1223,6 +1223,205 @@ public class MethodGeneratorTests
     }
 
     [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_WithNullableReaderWriterParameters_NoNullabilityWarnings_NullTreatedAsNullSink(CancellationToken CancellationToken)
+    {
+        // Nullable reader/writer parameters are accepted; a null
+        // argument must behave as TextReader.Null / TextWriter.Null
+        // (input reads as EOF, output is discarded) instead of
+        // warning CS8602/CS8604 in the generated code or throwing
+        // at runtime. The program reads a number and a character,
+        // adds them, and outputs the sum as a byte: with input
+        // "10\nA" that is 10 + 65 = 75 = 'K', and with EOF input
+        // nothing is pushed, so nothing is output.
+        const string source = """
+            #nullable enable
+            using System.Collections.Generic;
+            using System.IO;
+            using System.IO.Pipelines;
+            using System.Threading.Tasks;
+            namespace Demo;
+
+            public static partial class Sample
+            {
+                const string Program = "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial void RunText(TextReader? input, TextWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial int RunPipe(PipeReader? input, PipeWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial Task RunTaskText(TextReader? input, TextWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial ValueTask<int> RunValueTaskPipe(PipeReader? input, PipeWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial Task<int> RunTaskIntText(TextReader? input, TextWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial ValueTask RunValueTaskPipeVoid(PipeReader? input, PipeWriter? output);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial string RunStringPipe(PipeReader? input);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial Task<string> RunTaskStringText(TextReader? input);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial IEnumerable<byte> RunEnumerableText(TextReader? input);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial IEnumerable<byte> RunEnumerablePipe(PipeReader? input);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial IAsyncEnumerable<byte> RunAsyncEnumerableText(TextReader? input);
+
+                [Esolang.Piet.GeneratePietMethod(Program)]
+                public static partial IAsyncEnumerable<byte> RunAsyncEnumerablePipe(PipeReader? input);
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            CancellationToken: CancellationToken);
+        try
+        {
+            await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+
+            var options = (CSharpCompilationOptions)outputCompilation.Options;
+            var strict = outputCompilation.WithOptions(options.WithSpecificDiagnosticOptions(
+                options.SpecificDiagnosticOptions
+                    .SetItem("CS8602", ReportDiagnostic.Error)
+                    .SetItem("CS8604", ReportDiagnostic.Error)));
+
+            var nullabilityErrors = strict
+                .GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error)
+                .Where(static d => d.Id is "CS8602" or "CS8604")
+                .ToArray();
+
+            if (nullabilityErrors.Length > 0)
+            {
+                foreach (var d in nullabilityErrors)
+                    LogWriteLine(d.ToString());
+            }
+
+            await Assert.That(nullabilityErrors).IsEmpty()
+                .Because("generated code must not warn CS8602/CS8604 for nullable reader/writer parameters.");
+
+            var nullabilityWarnings = outputCompilation
+                .GetDiagnostics(CancellationToken)
+                .Where(static d => d.Id.StartsWith("CS86", StringComparison.Ordinal))
+                .ToArray();
+            await Assert.That(nullabilityWarnings).IsEmpty()
+                .Because("generated code must not produce any CS86xx nullability warning for nullable reader/writer parameters.");
+
+            var asm = await Emit(outputCompilation, CancellationToken);
+            var t = asm.GetType("Demo.Sample")!;
+
+            async Task<string> ReadPipeOutputAsync(System.IO.Pipelines.Pipe pipe)
+            {
+                await pipe.Writer.CompleteAsync();
+                using var stream = pipe.Reader.AsStream();
+                using var memory = new MemoryStream();
+                await stream.CopyToAsync(memory, 81920, CancellationToken);
+                return Encoding.UTF8.GetString(memory.ToArray());
+            }
+
+            async Task<byte[]> CollectAsync(IAsyncEnumerable<byte> asyncSource)
+            {
+                var bytes = new List<byte>();
+                var enumerator = asyncSource.GetAsyncEnumerator(CancellationToken);
+                try
+                {
+                    while (await enumerator.MoveNextAsync())
+                        bytes.Add(enumerator.Current);
+                }
+                finally
+                {
+                    await enumerator.DisposeAsync();
+                }
+                return [.. bytes];
+            }
+
+            // Null arguments: input reads as EOF (no output) and
+            // output is discarded; return values are unaffected.
+            t.GetMethod("RunText")!.Invoke(null, [null, null]);
+            await Assert.That((int)t.GetMethod("RunPipe")!.Invoke(null, [null, null])!).IsEqualTo(0);
+            await (Task)t.GetMethod("RunTaskText")!.Invoke(null, [null, null])!;
+            await Assert.That(await (ValueTask<int>)t.GetMethod("RunValueTaskPipe")!.Invoke(null, [null, null])!).IsEqualTo(0);
+            await Assert.That(await (Task<int>)t.GetMethod("RunTaskIntText")!.Invoke(null, [null, null])!).IsEqualTo(0);
+            await (ValueTask)t.GetMethod("RunValueTaskPipeVoid")!.Invoke(null, [null, null])!;
+            await Assert.That((string)t.GetMethod("RunStringPipe")!.Invoke(null, [null])!).IsEqualTo(string.Empty);
+            await Assert.That(await (Task<string>)t.GetMethod("RunTaskStringText")!.Invoke(null, [null])!).IsEqualTo(string.Empty);
+            await Assert.That(((IEnumerable<byte>)t.GetMethod("RunEnumerableText")!.Invoke(null, [null])!).ToArray()).IsEmpty();
+            await Assert.That(((IEnumerable<byte>)t.GetMethod("RunEnumerablePipe")!.Invoke(null, [null])!).ToArray()).IsEmpty();
+            await Assert.That(await CollectAsync((IAsyncEnumerable<byte>)t.GetMethod("RunAsyncEnumerableText")!.Invoke(null, [null])!)).IsEmpty();
+            await Assert.That(await CollectAsync((IAsyncEnumerable<byte>)t.GetMethod("RunAsyncEnumerablePipe")!.Invoke(null, [null])!)).IsEmpty();
+
+            // Non-null arguments still work through the same
+            // generated code.
+            using var writer = new StringWriter();
+            t.GetMethod("RunText")!.Invoke(null, [new StringReader("10\nA"), writer]);
+            await Assert.That(writer.ToString()).IsEqualTo("K");
+
+            var inputPipe = new System.IO.Pipelines.Pipe();
+            await inputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), CancellationToken);
+            await inputPipe.Writer.CompleteAsync();
+            var outputPipe = new System.IO.Pipelines.Pipe();
+            await Assert.That((int)t.GetMethod("RunPipe")!.Invoke(null, [inputPipe.Reader, outputPipe.Writer])!).IsEqualTo(0);
+            await Assert.That(await ReadPipeOutputAsync(outputPipe)).IsEqualTo("K");
+
+            await Assert.That(Encoding.UTF8.GetString([.. (IEnumerable<byte>)t.GetMethod("RunEnumerableText")!.Invoke(null, [new StringReader("10\nA")])!]))
+                .IsEqualTo("K");
+
+            var asyncInputPipe = new System.IO.Pipelines.Pipe();
+            await asyncInputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), CancellationToken);
+            await asyncInputPipe.Writer.CompleteAsync();
+            await Assert.That(Encoding.UTF8.GetString(await CollectAsync((IAsyncEnumerable<byte>)t.GetMethod("RunAsyncEnumerablePipe")!.Invoke(null, [asyncInputPipe.Reader])!)))
+                .IsEqualTo("K");
+
+            // Null output with non-null input: the output command
+            // actually executes and the byte is discarded. (With
+            // null input above, nothing is ever output, so the
+            // write path itself would go untested.)
+            t.GetMethod("RunText")!.Invoke(null, [new StringReader("10\nA"), null]);
+
+            var discardInputPipe = new System.IO.Pipelines.Pipe();
+            await discardInputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), CancellationToken);
+            await discardInputPipe.Writer.CompleteAsync();
+            await Assert.That((int)t.GetMethod("RunPipe")!.Invoke(null, [discardInputPipe.Reader, null])!).IsEqualTo(0);
+
+            await (Task)t.GetMethod("RunTaskText")!.Invoke(null, [new StringReader("10\nA"), null])!;
+
+            var discardAsyncInputPipe = new System.IO.Pipelines.Pipe();
+            await discardAsyncInputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), CancellationToken);
+            await discardAsyncInputPipe.Writer.CompleteAsync();
+            await Assert.That(await (ValueTask<int>)t.GetMethod("RunValueTaskPipe")!.Invoke(null, [discardAsyncInputPipe.Reader, null])!).IsEqualTo(0);
+
+            // Non-null async text and sync pipe/string paths.
+            using var asyncWriter = new StringWriter();
+            await (Task)t.GetMethod("RunTaskText")!.Invoke(null, [new StringReader("10\nA"), asyncWriter])!;
+            await Assert.That(asyncWriter.ToString()).IsEqualTo("K");
+
+            var stringInputPipe = new System.IO.Pipelines.Pipe();
+            await stringInputPipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("10\nA"), CancellationToken);
+            await stringInputPipe.Writer.CompleteAsync();
+            await Assert.That((string)t.GetMethod("RunStringPipe")!.Invoke(null, [stringInputPipe.Reader])!).IsEqualTo("K");
+        }
+        catch (Exception e) when (e is AssertionException or TargetInvocationException)
+        {
+            LogDiagnostics(diagnostics, outputCompilation, CancellationToken);
+            throw;
+        }
+    }
+
+    [Test]
     public async Task Generator_WithTextReaderInputAndTaskReturn_GeneratesAsyncTextReaderPath(CancellationToken CancellationToken)
     {
         const string source = """
@@ -1345,7 +1544,7 @@ public class MethodGeneratorTests
                 .Contains("async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync")
                 .Because("Expected async PipeReader number-read delegate was not found in generated code.");
             await Assert.That(generatedText)
-                .Contains("await input.ReadAsync(__ct).ConfigureAwait(false);")
+                .Contains("await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);")
                 .Because("Expected PipeReader.ReadAsync await path was not found in generated code.");
             await Assert.That(generatedText)
                 .Contains("global::System.Buffers.BuffersExtensions.ToArray(__line)")
@@ -2349,7 +2548,7 @@ public class MethodGeneratorTests
             await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
 
             await Assert.That(runResult.GeneratedTrees)
-                .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("global::System.Buffers.BuffersExtensions.Write(output, "))
+                .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("global::System.Buffers.BuffersExtensions.Write(__pietWriter, "))
                 .Because("Expected PipeWriter.WriteAsync() was not found in generated code.");
 
             var pipeWriterErrors = outputCompilation.GetDiagnostics(CancellationToken)
