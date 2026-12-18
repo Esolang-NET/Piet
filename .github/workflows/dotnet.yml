@@ -115,9 +115,18 @@ jobs:
           rm -rf .artifacts/tool-e2e
           mkdir -p .artifacts/tool-e2e
 
-          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -r "$rid" -p:ToolPackageRuntimeIdentifiers= -o .artifacts/tool-e2e
+          # Pack the release shape: the RID-specific Native AOT package
+          # plus the top-level pointer package that lists it, so the
+          # install below exercises the same RID selection dnx /
+          # dotnet tool install perform for users. The no-RID pack is
+          # the pointer package only; the RID package is packed
+          # explicitly here (and per-OS in the release workflow).
+          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -r "$rid" -o .artifacts/tool-e2e
+          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -o .artifacts/tool-e2e
 
-          nupkg_path=$(find .artifacts/tool-e2e -maxdepth 1 -type f -name "dotnet-piet.*.nupkg" ! -name "*.snupkg" | head -n 1)
+          # The pointer package is dotnet-piet.<version>.nupkg; the RID
+          # package is dotnet-piet.<rid>.<version>.nupkg.
+          nupkg_path=$(find .artifacts/tool-e2e -maxdepth 1 -type f -name "dotnet-piet.*.nupkg" ! -name "dotnet-piet.${rid}.*.nupkg" ! -name "dotnet-piet.any.*.nupkg" ! -name "*.snupkg" | head -n 1)
           if [ -z "$nupkg_path" ]; then
             echo "Failed to find dotnet-piet nupkg in .artifacts/tool-e2e"
             exit 1
@@ -230,10 +239,19 @@ jobs:
           dotnet pack Generator/Esolang.Piet.Generator.csproj -o artifacts/
           dotnet pack Parser/Esolang.Piet.Parser.csproj -o artifacts/
           dotnet pack Processor/Esolang.Piet.Processor.csproj -o artifacts/
-          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -p:ToolPackageRuntimeIdentifiers= -o artifacts/
-          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -p:PublishAot=false -p:ToolPackageRuntimeIdentifiers="" -o artifacts/
-          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -p:ToolPackageRuntimeIdentifiers= -o artifacts/
-          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -p:PublishAot=false -p:ToolPackageRuntimeIdentifiers="" -o artifacts/
+          # Top-level pointer packages (no implementation; they list the
+          # RID packages, which are packed per-OS in the AOT/release
+          # workflows, not inline here).
+          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -o artifacts/
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -o artifacts/
+          # The MCP pointer package must keep the McpServer package type
+          # and .mcp/server.json (MCP Registry validation reads them
+          # from the top-level package) and list the RID packages.
+          mcp_pointer=$(find artifacts -maxdepth 1 -type f -name "dotnet-piet-mcp.*.nupkg" ! -name "*.snupkg" | head -n 1)
+          test -n "$mcp_pointer"
+          unzip -l "$mcp_pointer" | grep -F ".mcp/server.json"
+          unzip -p "$mcp_pointer" "tools/any/any/DotnetToolSettings.xml" | grep -F "dotnet-piet-mcp.linux-x64"
+          unzip -p "$mcp_pointer" "*.nuspec" | grep -F "McpServer"
 
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.os == 'ubuntu-latest' }}

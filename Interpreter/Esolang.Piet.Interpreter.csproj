@@ -21,7 +21,33 @@
     <StripSymbols>true</StripSymbols>
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <VerifyReferenceAotCompatibility>false</VerifyReferenceAotCompatibility>
-    <PublishAot Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'any'">true</PublishAot>
+    <!-- Hybrid RID-specific tool packaging
+         (https://learn.microsoft.com/dotnet/core/tools/rid-specific-tools):
+         PublishAot is on unless the RID is the portable 'any'
+         fallback, so a no-RID pack produces the top-level pointer
+         package whose DotnetToolSettings.xml lists the RID packages
+         below (including 'any' as the framework-dependent fallback
+         for platforms without a Native AOT build),
+         'dotnet pack -r <rid>' produces the Native AOT package for
+         that RID, and 'dotnet pack -r any' produces the portable
+         CoreCLR package. dnx / dotnet tool install then select the
+         package for the user's platform automatically.
+         PublishAot is set here rather than passed as a global -p:
+         property so it does not propagate into the referenced
+         projects: a global PublishAot=true reaches the
+         netstandard2.0 target of Esolang.Piet.Parser and fails with
+         NETSDK1207. CreateRidSpecificToolPackages defaults to
+         false for the no-RID pack because the RID packages are
+         built separately on each OS; without it the no-RID pack
+         also tries to build the host RID package inline and
+         fails with NETSDK1047, as the restore graph has no RID
+         target (RuntimeIdentifiers is deliberately not set, so
+         ordinary restore/build/test do not pull in every RID's
+         runtime pack). RID packs keep the SDK default (true),
+         which gives them their .<rid> package id suffix and
+         DotnetToolRidPackage type. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' != 'any'">true</PublishAot>
+    <CreateRidSpecificToolPackages Condition="'$(CreateRidSpecificToolPackages)' == '' and '$(RuntimeIdentifier)' == ''">false</CreateRidSpecificToolPackages>
     <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64;any</ToolPackageRuntimeIdentifiers>
   </PropertyGroup>
 

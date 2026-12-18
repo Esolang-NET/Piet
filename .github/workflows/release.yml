@@ -181,10 +181,24 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build --verbosity normal
 
-      - name: Pack Libraries
+      # The no-RID tool packs are the top-level pointer packages:
+      # their DotnetToolSettings.xml lists the RID packages (including
+      # the portable 'any' fallback), so dnx / dotnet tool install
+      # select the Native AOT package for the user's platform instead
+      # of always running the portable DLL build. They used to be
+      # packed with -p:ToolPackageRuntimeIdentifiers="", which turned
+      # them into portable DLL packages and defeated the selection.
+      # The RID packages were already built by the build-aot matrix;
+      # the projects default CreateRidSpecificToolPackages to false
+      # for the no-RID pack so it does not also try to build the host
+      # RID package inline (which would fail with NETSDK1047, as the
+      # restore graph has no RID target). The pointer packages are
+      # staged after the RID/any
+      # packages they point at; see the staging order below.
+      - name: Pack Pointer and Library Packages
         run: |
-          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -c Release -o artifacts/meta --no-build -p:ToolPackageRuntimeIdentifiers="" -p:ContinuousIntegrationBuild=true
-          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -c Release -o artifacts/meta --no-build -p:ToolPackageRuntimeIdentifiers="" -p:ContinuousIntegrationBuild=true
+          dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -c Release -o artifacts/pointer --no-build -p:ContinuousIntegrationBuild=true
+          dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -c Release -o artifacts/pointer --no-build -p:ContinuousIntegrationBuild=true
           dotnet pack Generator/Esolang.Piet.Generator.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
           dotnet pack Parser/Esolang.Piet.Parser.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
           dotnet pack Processor/Esolang.Piet.Processor.csproj -c Release -o artifacts/nuget --no-build -p:ContinuousIntegrationBuild=true
@@ -193,7 +207,7 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
-            artifacts/meta/*.nupkg
+            artifacts/pointer/*.nupkg
             artifacts/nuget/*.nupkg
             artifacts/nuget/*.snupkg
             artifacts/executables/*.zip
@@ -229,7 +243,8 @@ jobs:
           # Stage packages in order:
           # 1. RID-specific AOT packages (win-x64, linux-x64, osx-*, etc.) without symbols
           # 2. any/portable package
-          # 3. no-RID meta packages (the main dotnet-piet / dotnet-piet-mcp tool entry points)
+          # 3. top-level pointer packages (dotnet-piet / dotnet-piet-mcp; staged after the
+          #    RID/any packages they point at, so selection never sees a missing package)
           # 4. Library packages (Generator, Parser, Processor)
           for pkg in artifacts/aot/*.nupkg; do
             [[ "$pkg" =~ \.(win|linux|osx|freebsd|android|ios)- ]] || continue
@@ -239,7 +254,7 @@ jobs:
             [[ "$pkg" == *".any."* ]] || continue
             stage_nupkg "$pkg"
           done
-          for pkg in artifacts/meta/*.nupkg; do
+          for pkg in artifacts/pointer/*.nupkg; do
             stage_nupkg "$pkg"
           done
           for pkg in artifacts/nuget/*.nupkg; do
@@ -253,7 +268,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for pkg in artifacts/aot/*.nupkg artifacts/meta/*.nupkg artifacts/nuget/*.nupkg; do
+          for pkg in artifacts/aot/*.nupkg artifacts/pointer/*.nupkg artifacts/nuget/*.nupkg; do
             case "$pkg" in
               *.snupkg) continue ;;
             esac
@@ -271,7 +286,7 @@ jobs:
 
           lib_assets=(artifacts/nuget/*.nupkg artifacts/nuget/*.snupkg)
 
-          aot_all=(artifacts/aot/*.nupkg artifacts/aot/*.snupkg artifacts/meta/*.nupkg artifacts/meta/*.snupkg)
+          aot_all=(artifacts/aot/*.nupkg artifacts/aot/*.snupkg artifacts/pointer/*.nupkg artifacts/pointer/*.snupkg)
           aot_others=()
           aot_any=()
           for f in "${aot_all[@]}"; do
@@ -284,7 +299,7 @@ jobs:
 
           exe_assets=(artifacts/executables/*.zip)
 
-          # Order: standalone executable zips → native RID/meta packages → library packages → any/portable package
+          # Order: standalone executable zips → native RID/pointer packages → library packages → any/portable package
           upload_files=("${exe_assets[@]}" "${aot_others[@]}" "${lib_assets[@]}" "${aot_any[@]}")
 
           prerelease_flag=""
