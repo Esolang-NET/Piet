@@ -10,6 +10,7 @@ The format is based on Keep a Changelog.
 
 - `Esolang.Piet.Generator`: nullable reader/writer parameters (`TextReader?` / `PipeReader?` / `TextWriter?` / `PipeWriter?`) no longer produce CS8602/CS8604 warnings in the generated code; a null argument is treated like `TextReader.Null` / `TextWriter.Null` (input reads as EOF, output is discarded) instead of throwing at runtime.
 - `Esolang.Piet.Generator`: `PT0009` (duplicate image path mapping) is now actually reported. The diagnostic was declared and documented but never emitted, so when multiple `AdditionalFiles` entries matched the attribute's image path — through their own paths or through the `PietImage` logical path recorded in the transformed text — the first entry silently won. It is now a warning (it was declared as an error): generation continues with the first matching entry, and the message lists every `AdditionalFiles` path mapped to the image path so the conflicting entries can be located. A single entry matching through both its own path and its logical path is one mapping and does not warn.
+- `Esolang.Piet.Generator`: moved the `PT0013` (Method must be partial) entry from `AnalyzerReleases.Unshipped.md` to `AnalyzerReleases.Shipped.md` under `Release 2.0.0.0`, the version it shipped in; no diagnostic behavior changed.
 
 ## [4.0.0] - 2026-12-18
 
