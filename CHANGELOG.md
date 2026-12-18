@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Esolang.Piet.Generator`: moved the `PT0013` (Method must be partial) entry from `AnalyzerReleases.Unshipped.md` to `AnalyzerReleases.Shipped.md` under `Release 2.0.0.0`, the version it shipped in; no diagnostic behavior changed.
+
 ## [4.0.0] - 2026-12-18
 
 This is the stable 4.0.0 release. It consolidates the 4.0.0 prerelease line

@@ -32,3 +32,11 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|--------------------
 PT0007 | Piet | Hidden | Required output interface not provided
 PT0008 | Piet | Hidden | Required input interface not provided
+
+## Release 2.0.0.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|--------------------
+PT0013 | Piet | Error | Method must be partial
