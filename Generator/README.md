@@ -533,7 +533,7 @@ For a concrete sample project and runnable examples, see [samples/Generator.UseC
 | [PT0006](Rules/PT0006.md) | Invalid image format. |
 | [PT0007](Rules/PT0007.md) | Required output interface not provided (Hidden). |
 | [PT0008](Rules/PT0008.md) | Required input interface not provided (Hidden). |
-| [PT0009](Rules/PT0009.md) | Duplicate image path mapping. |
+| [PT0009](Rules/PT0009.md) | Duplicate image path mapping (Warning; the first matching entry is used). |
 | [PT0010](Rules/PT0010.md) | Input interface provided but not required (Hidden). |
 | [PT0011](Rules/PT0011.md) | String or byte-sequence return type conflicts with explicit output parameter (`TextWriter`/`PipeWriter`). |
 | [PT0012](Rules/PT0012.md) | Consumer language version may be too low (C# 8.0 or later is recommended). |

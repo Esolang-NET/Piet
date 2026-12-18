@@ -318,7 +318,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             );
         }
 
-        if (TryResolveImagePath(imagePath, additionalImageFiles) is not { } resolvedImageFile)
+        if (TryResolveImagePath(imagePath, additionalImageFiles, out var duplicateImagePaths) is not { } resolvedImageFile)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.ImageFileNotFound,
@@ -335,6 +335,20 @@ public partial class MethodGenerator : IIncrementalGenerator
                 DiagnosticDescriptors.ImageFileNotFound.Id,
                 $"Image file {imagePath} not found"
             );
+        }
+
+        if (!duplicateImagePaths.IsDefaultOrEmpty)
+        {
+            // PT0009 is a warning: generation continues with the
+            // first matching entry (the previous silent behavior),
+            // but the ambiguity is no longer invisible. The message
+            // lists every AdditionalFiles path mapped to the image
+            // path so the conflicting entries can be located.
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.DuplicateImagePathMapping,
+                methodSyntax.Identifier.GetLocation(),
+                imagePath,
+                string.Join(", ", duplicateImagePaths.Select(static path => $"'{path}'"))));
         }
 
         // 属性でCodelSize指定があればそれを優先、なければ追加ファイルのPIET_CODEL_SIZEコメントを使う
@@ -716,6 +730,18 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         var stringInputExpression = GetStringInputExpression(binding, methodSymbol, types);
 
+        // Reader/writer parameters may be declared nullable; a null
+        // argument is treated as TextReader.Null / TextWriter.Null
+        // (input reads as EOF, output is discarded) instead of
+        // dereferencing or passing on the maybe-null value, which
+        // would warn CS8602/CS8604 in the generated code. The
+        // parameter is captured into a local once, so the delegates
+        // below never re-evaluate it; PipeReader/PipeWriter have no
+        // Null singleton, so their delegates guard the captured
+        // local and return EOF / discard the byte instead. The
+        // shared TextReader.Null / TextWriter.Null singletons are
+        // never disposed.
+
         switch (binding)
         {
             case { InputKind: MethodInputKind.String } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
@@ -761,10 +787,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
-                    var __line = {{binding.InputExpression}}.ReadLine();
+                    var __line = __pietTextReader.ReadLine();
                     if (__line is null) return null;
                     return int.TryParse(__line, out var __n) ? __n : (int?)null;
                 }
@@ -772,18 +801,21 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 int? __pietReadChar()
                 {
-                    var __ch = {{binding.InputExpression}}.Read();
+                    var __ch = __pietTextReader.Read();
                     return __ch < 0 ? (int?)null : __ch;
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
             #if NET7_0_OR_GREATER
-                    var __lineTask = {{binding.InputExpression}}.ReadLineAsync(__ct);
+                    var __lineTask = __pietTextReader.ReadLineAsync(__ct);
                     if (__lineTask.IsCompletedSuccessfully)
                     {
                         var __line = __lineTask.Result;
@@ -794,7 +826,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
                     async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited(global::System.Threading.CancellationToken ___ct)
                     {
-                        var __line = await {{binding.InputExpression}}.ReadLineAsync(___ct).ConfigureAwait(false);
+                        var __line = await __pietTextReader.ReadLineAsync(___ct).ConfigureAwait(false);
                         if (__line is null) return null;
                         return int.TryParse(__line, out var __n) ? __n : (int?)null;
                     }
@@ -803,7 +835,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
                     async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited()
                     {
-                        var __line = await {{binding.InputExpression}}.ReadLineAsync().ConfigureAwait(false);
+                        var __line = await __pietTextReader.ReadLineAsync().ConfigureAwait(false);
                         if (__line is null) return null;
                         return int.TryParse(__line, out var __n) ? __n : (int?)null;
                     }
@@ -813,28 +845,32 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __ch = {{binding.InputExpression}}.Read();
+                    var __ch = __pietTextReader.Read();
                     return new(__ch < 0 ? (int?)null : __ch);
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
+                    if (__pietPipeReader is null) return null;
                     while (true)
                     {
-                        var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                        var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
                         var __buffer = __result.Buffer;
                         if (__result.IsCanceled)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             return null;
                         }
                         if (__buffer.IsEmpty)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.End);
                             if (__result.IsCompleted)
                                 return null;
                             continue;
@@ -843,13 +879,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                         var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
                         if (__newline is null && !__result.IsCompleted)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             continue;
                         }
 
                         var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
                         var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
                         __text = __text.Trim();
                         return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
@@ -858,38 +894,43 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 int? __pietReadChar()
                 {
-                    var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                    if (__pietPipeReader is null) return null;
+                    var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
                     var __buffer = __result.Buffer;
                     if (__buffer.IsEmpty)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                        __pietPipeReader.AdvanceTo(__buffer.End);
                         return null;
                     }
 
                     var __first = __buffer.First.Span[0];
                     var __pos = __buffer.GetPosition(1);
-                    {{binding.InputExpression}}.AdvanceTo(__pos);
+                    __pietPipeReader.AdvanceTo(__pos);
                     return __first;
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
+                    if (__pietPipeReader is null) return null;
                     while (true)
                     {
-                        var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                        var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
                         var __buffer = __result.Buffer;
                         if (__result.IsCanceled)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             return null;
                         }
                         if (__buffer.IsEmpty)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.End);
                             if (__result.IsCompleted)
                                 return null;
                             continue;
@@ -898,13 +939,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                         var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
                         if (__newline is null && !__result.IsCompleted)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             continue;
                         }
 
                         var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
                         var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
                         __text = __text.Trim();
                         return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
@@ -913,17 +954,18 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                    if (__pietPipeReader is null) return null;
+                    var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
                     var __buffer = __result.Buffer;
                     if (__buffer.IsEmpty)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                        __pietPipeReader.AdvanceTo(__buffer.End);
                         return null;
                     }
 
                     var __first = __buffer.First.Span[0];
                     var __pos = __buffer.GetPosition(1);
-                    {{binding.InputExpression}}.AdvanceTo(__pos);
+                    __pietPipeReader.AdvanceTo(__pos);
                     return __first;
                 }
         """);
@@ -941,12 +983,18 @@ public partial class MethodGenerator : IIncrementalGenerator
                     break;
                 case { OutputKind: MethodOutputKind.TextWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    void __pietWriteByte(byte b) => {{binding.OutputExpression}}.Write((char)b);
+                    global::System.IO.TextWriter __pietTextWriter = ({{binding.OutputExpression}} ?? global::System.IO.TextWriter.Null);
+                    void __pietWriteByte(byte b) => __pietTextWriter.Write((char)b);
             """);
                     break;
                 case { OutputKind: MethodOutputKind.PipeWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    void __pietWriteByte(byte b) => global::System.Buffers.BuffersExtensions.Write({{binding.OutputExpression}}, stackalloc byte[] { b });
+                    global::System.IO.Pipelines.PipeWriter? __pietPipeWriter = {{binding.OutputExpression}};
+                    void __pietWriteByte(byte b)
+                    {
+                        if (__pietPipeWriter is { } __pietWriter)
+                            global::System.Buffers.BuffersExtensions.Write(__pietWriter, stackalloc byte[] { b });
+                    }
             """);
                     break;
             }
@@ -1334,8 +1382,14 @@ public partial class MethodGenerator : IIncrementalGenerator
     static bool IsLanguageVersionAtLeastCSharp11(LanguageVersion languageVersion)
         => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp11;
 
-    static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles)
+    // Resolves the attribute's image path to an AdditionalFiles
+    // entry. When several entries match, the first one wins (as
+    // before) and their paths are returned through
+    // duplicateImagePaths so the caller can report PT0009; it stays
+    // empty when the mapping is unique (or there is no match).
+    static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles, out ImmutableArray<string> duplicateImagePaths)
     {
+        duplicateImagePaths = [];
         const string dataUrlStarts = "data:";
         if (imagePath.StartsWith(dataUrlStarts, StringComparison.OrdinalIgnoreCase))
         {
@@ -1398,28 +1452,36 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         var normalizedImagePath = NormalizePath(imagePath);
 
+        AdditionalImageFile? resolvedImageFile = null;
+        var matchedPaths = ImmutableArray.CreateBuilder<string>();
         foreach (var additionalImageFile in additionalImageFiles)
         {
-            var normalizedAdditionalPath = NormalizePath(additionalImageFile.Path);
-            if (string.Equals(normalizedAdditionalPath, normalizedImagePath, StringComparison.OrdinalIgnoreCase))
+            if (!IsImagePathMatch(normalizedImagePath, additionalImageFile))
             {
-                return additionalImageFile;
+                continue;
             }
 
-            if (normalizedAdditionalPath.EndsWith("/" + normalizedImagePath, StringComparison.OrdinalIgnoreCase))
-            {
-                return additionalImageFile;
-            }
-
-            if (!string.IsNullOrEmpty(additionalImageFile.TransformedOriginalPath) && additionalImageFile is { TransformedOriginalPath: { } transformedImagePath }
-                && IsMatchingPath(normalizedImagePath, transformedImagePath))
-            {
-                return additionalImageFile;
-            }
+            matchedPaths.Add(additionalImageFile.Path);
+            resolvedImageFile ??= additionalImageFile;
         }
 
-        return null;
+        if (matchedPaths.Count > 1)
+        {
+            duplicateImagePaths = matchedPaths.ToImmutable();
+        }
+
+        return resolvedImageFile;
     }
+
+    // An entry matches when the image path equals, or is a trailing
+    // path segment sequence of, either the entry's own path or the
+    // original image path recorded in its transformed text
+    // (PIET_IMAGE_PATH, i.e. the PietImage logical path). Matching
+    // through both still counts as the single entry it is.
+    static bool IsImagePathMatch(string normalizedImagePath, AdditionalImageFile additionalImageFile)
+        => IsMatchingPath(normalizedImagePath, NormalizePath(additionalImageFile.Path))
+            || (additionalImageFile.TransformedOriginalPath is { Length: > 0 } transformedImagePath
+                && IsMatchingPath(normalizedImagePath, transformedImagePath));
 
     static bool TryGetCodelSize(string text, out int codelSize)
     {
