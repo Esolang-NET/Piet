@@ -298,14 +298,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             ? methodSymbol.ContainingNamespace.ToDisplayString()
             : null;
 
-        var typeKeyword = methodSymbol.ContainingType.TypeKind switch
-        {
-            TypeKind.Struct when methodSymbol.ContainingType.IsRecord => "record struct",
-            TypeKind.Struct => "struct",
-            TypeKind.Interface => "interface",
-            TypeKind.Class when methodSymbol.ContainingType.IsRecord => "record",
-            _ => "class",
-        };
+        var partialTypeDeclaration = GetPartialTypeDeclaration(methodSymbol.ContainingType);
 
         if (source.Attributes[0].ConstructorArguments.FirstOrDefault().Value is not string imagePath || string.IsNullOrWhiteSpace(imagePath))
         {
@@ -316,7 +309,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -335,7 +328,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -364,7 +357,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -383,7 +376,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -489,7 +482,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -510,7 +503,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -531,7 +524,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -555,7 +548,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -573,7 +566,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -595,7 +588,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -662,7 +655,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             code.AppendLine();
         }
 
-        code.Append("partial ").Append(typeKeyword).Append(' ').Append(containingTypeName).AppendLine();
+        code.Append(partialTypeDeclaration).Append(' ').Append(containingTypeName).AppendLine();
         code.AppendLine("{");
         // 使用データを表す属性
         code.Append("    ");
@@ -1377,6 +1370,30 @@ public partial class MethodGenerator : IIncrementalGenerator
         return Uri.UnescapeDataString(baseUri.MakeRelativeUri(fullUri).ToString());
     }
 
+    // The partial declaration of the containing type, e.g.
+    // "readonly ref partial struct". Accessibility, abstract, static,
+    // and sealed are deliberately not copied: a partial declaration
+    // that omits them merges with the user's declaration, which
+    // carries the real modifiers. readonly, ref, and record are
+    // copied because they are part of the type kind and must agree
+    // across partial parts, or the generated part does not merge
+    // (matching the Brainfuck generator's
+    // Utils.ToTypeDeclarationBeforeOpeningBrace).
+    static string GetPartialTypeDeclaration(INamedTypeSymbol containingType)
+    {
+        var typeKeyword = containingType.TypeKind switch
+        {
+            TypeKind.Struct when containingType.IsRecord => "record struct",
+            TypeKind.Struct => "struct",
+            TypeKind.Interface => "interface",
+            TypeKind.Class when containingType.IsRecord => "record",
+            _ => "class",
+        };
+        var modifiers = (containingType.IsReadOnly ? "readonly " : string.Empty)
+            + (containingType.IsRefLikeType ? "ref " : string.Empty);
+        return $"{modifiers}partial {typeKeyword}";
+    }
+
     static string GetAccessibility(Accessibility accessibility) => accessibility switch
     {
         Accessibility.Public => "public",
@@ -1926,7 +1943,7 @@ public partial class MethodGenerator : IIncrementalGenerator
     static (EmittedMethod, GeneratorFeatures) EmitErrorMethod(
         IMethodSymbol methodSymbol,
         string? ns,
-        string typeKeyword,
+        string partialTypeDeclaration,
         AdditionalImageFile? additionalImageFile,
         string? projectDirectory,
         int? codelSize,
@@ -1942,7 +1959,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             sb.AppendLine();
         }
 
-        sb.Append("partial ").Append(typeKeyword).Append(' ')
+        sb.Append(partialTypeDeclaration).Append(' ')
           .Append(methodSymbol.ContainingType.Name).AppendLine();
         sb.AppendLine("{");
 

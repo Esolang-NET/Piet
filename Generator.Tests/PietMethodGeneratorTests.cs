@@ -4125,6 +4125,15 @@ public partial class Sample
             ("public partial struct Sample", "partial struct Sample"),
             ("public partial record struct Sample", "partial record struct Sample"),
             ("public partial interface Sample", "partial interface Sample"),
+            // readonly / ref are part of the type kind: a generated
+            // partial declaration that omits them does not merge with
+            // the user's declaration (kind mismatch), so they must be
+            // copied like record is. (ref record struct is not legal
+            // C#, so there is no such combination to copy.)
+            ("public readonly partial struct Sample", "readonly partial struct Sample"),
+            ("public ref partial struct Sample", "ref partial struct Sample"),
+            ("public readonly ref partial struct Sample", "readonly ref partial struct Sample"),
+            ("public readonly partial record struct Sample", "readonly partial record struct Sample"),
         ];
         foreach (var (typeDeclaration, expected) in cases)
         {
@@ -4137,7 +4146,7 @@ public partial class Sample
                     public partial string Run();
                 }
                 """;
-            var (diagnostics, generated, _) = RunCoverage(
+            var (diagnostics, generated, output) = RunCoverage(
                 source, CancellationToken, ProgramPngText());
 
             await Assert.That(diagnostics
@@ -4145,6 +4154,42 @@ public partial class Sample
                 .IsEmpty()
                 .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
             await Assert.That(generated).Contains(expected);
+            // The generated partial declaration must merge with the
+            // user's, i.e. the whole compilation must be error-free.
+            // The interface case is exempt: its generated method is a
+            // default interface implementation, which the net472
+            // reference assemblies used for the net48 target reject (CS8701)
+            // regardless of the declaration kind.
+            if (!expected.Contains("interface"))
+            {
+                await AssertNoErrors([], output, CancellationToken);
+            }
+        }
+
+        // The error stub (here: image file not found, PT0005) is also
+        // a partial declaration of the containing type, so it must
+        // copy readonly / ref too or it will not merge either.
+        foreach (var (typeDeclaration, expected) in cases)
+        {
+            var source = $$"""
+                namespace Demo;
+
+                {{typeDeclaration}}
+                {
+                    [Esolang.Piet.GeneratePietMethod("missing.png")]
+                    public partial string Run();
+                }
+                """;
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken);
+
+            await Assert.That(diagnostics).Contains(static x => x.Id == "PT0005")
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains(expected);
+            if (!expected.Contains("interface"))
+            {
+                await AssertNoErrors([], output, CancellationToken);
+            }
         }
     }
 
