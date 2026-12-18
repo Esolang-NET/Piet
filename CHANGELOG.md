@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- Release workflow: GitHub Releases now automatically include standalone Native AOT executable zips (`dotnet-piet-<tag>-<rid>.zip` and `dotnet-piet-mcp-<tag>-<rid>.zip` for win-x64, linux-x64, osx-x64, and osx-arm64), each holding the executable flat alongside the `libSkiaSharp` it needs for image decoding and conversion, extracted from the corresponding RID tool package and covered by the same build provenance attestation as the packages. The 4.0.0 zips were assembled and uploaded by hand; from the next release on they are produced by the workflow.
+
 ### Fixed
 
 - `dotnet-piet-mcp`: shortened the MCP Registry `server.json` description to 92 characters. The 4.0.0 description was 162 characters, over the registry's 100-character limit, so publishing 4.0.0 to the registry failed validation (422); the shortened text still names `piet_run`, `piet_step` with state tokens, and `piet_parse`. No package behavior changed, and the registry entry for 4.0.0 references the already-published NuGet package, so no re-release was needed.

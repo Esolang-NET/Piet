@@ -89,6 +89,8 @@ jobs:
     name: publish-packages-and-release
     needs: build-aot
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
     steps:
       - uses: actions/checkout@v6
@@ -124,6 +126,52 @@ jobs:
           pattern: 'nupkg-*'
           merge-multiple: true
 
+      # Standalone executable zips for the GitHub Release, one per tool and
+      # RID. The Native AOT executable needs libSkiaSharp next to it (image
+      # decoding/conversion fails with DllNotFoundException without it), so
+      # each zip holds the executable and the library flat, extracted from
+      # the RID tool package so the zip ships the exact binary it does.
+      # Packaging runs before anything is published so a missing package or
+      # file fails the release before NuGet staging starts.
+      - name: Package standalone executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          case "$tag" in
+            v*) ;;
+            *) echo "::error::Release tag must look like v<version>, got: $tag" >&2; exit 1 ;;
+          esac
+          version="${tag#v}"
+          mkdir -p artifacts/executables
+          for tool in dotnet-piet dotnet-piet-mcp; do
+            for rid in win-x64 linux-x64 osx-x64 osx-arm64; do
+              case "$rid" in
+                win-*) exe="${tool}.exe"; lib="libSkiaSharp.dll" ;;
+                linux-*) exe="$tool"; lib="libSkiaSharp.so" ;;
+                osx-*) exe="$tool"; lib="libSkiaSharp.dylib" ;;
+                *) echo "::error::Unsupported RID: $rid" >&2; exit 1 ;;
+              esac
+              nupkg="artifacts/aot/${tool}.${rid}.${version}.nupkg"
+              if [ ! -f "$nupkg" ]; then
+                echo "::error::Expected RID tool package not found: $nupkg (tag $tag does not match the package version?)" >&2
+                exit 1
+              fi
+              archive_path="$PWD/artifacts/executables/${tool}-${tag}-${rid}.zip"
+              stage="$(mktemp -d)"
+              unzip -j -q -o "$nupkg" \
+                "tools/any/${rid}/${exe}" "tools/any/${rid}/${lib}" -d "$stage"
+              test -s "$stage/$exe"
+              test -s "$stage/$lib"
+              # nupkg entries carry no execute bit; restore it for both files.
+              chmod 755 "$stage/$exe" "$stage/$lib"
+              rm -f "$archive_path"
+              (cd "$stage" && zip -X -q "$archive_path" "$exe" "$lib")
+              rm -rf "$stage"
+            done
+          done
+          ls -l artifacts/executables
+
       - name: Restore
         run: dotnet restore
 
@@ -148,6 +196,7 @@ jobs:
             artifacts/meta/*.nupkg
             artifacts/nuget/*.nupkg
             artifacts/nuget/*.snupkg
+            artifacts/executables/*.zip
 
       - name: NuGet login
         id: nuget-login
@@ -161,7 +210,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
           shopt -s nullglob
           stage_nupkg() {
             local pkg="$1"
@@ -217,7 +266,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
           shopt -s nullglob
 
           lib_assets=(artifacts/nuget/*.nupkg artifacts/nuget/*.snupkg)
@@ -233,8 +282,10 @@ jobs:
             fi
           done
 
-          # Order: native RID packages → library packages → any/portable package
-          upload_files=("${aot_others[@]}" "${lib_assets[@]}" "${aot_any[@]}")
+          exe_assets=(artifacts/executables/*.zip)
+
+          # Order: standalone executable zips → native RID/meta packages → library packages → any/portable package
+          upload_files=("${exe_assets[@]}" "${aot_others[@]}" "${lib_assets[@]}" "${aot_any[@]}")
 
           prerelease_flag=""
           if [[ "$tag" == *-* ]]; then
