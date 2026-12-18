@@ -136,7 +136,7 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor LanguageVersionTooLow = new(
         id: "PT0012",
         title: "Language version may be too low",
-        messageFormat: "The method '{0}' may require C# 8.0 or later, but the current language version is '{1}'",
+        messageFormat: "The method '{0}' may require C# 9.0 or later, but the current language version is '{1}'",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
@@ -150,5 +150,49 @@ public static class DiagnosticDescriptors
         messageFormat: "The method '{0}' must be declared as 'partial'",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// PT0014: Invalid data URL.
+    /// </summary>
+    public static readonly DiagnosticDescriptor InvalidDataUrl = new(
+        id: "PT0014",
+        title: "Invalid data URL",
+        messageFormat: "The data URL on the method '{0}' is invalid: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// PT0015: Invalid codel size specification.
+    /// </summary>
+    public static readonly DiagnosticDescriptor InvalidCodelSize = new(
+        id: "PT0015",
+        title: "Invalid codel size specification",
+        messageFormat: "The codel size specification {0} is invalid: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// PT0016: Invalid language specification.
+    /// </summary>
+    public static readonly DiagnosticDescriptor InvalidLanguage = new(
+        id: "PT0016",
+        title: "Invalid language specification",
+        messageFormat: "The language specification {0} is invalid: {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// PT0017: Output interface provided but not required.
+    /// </summary>
+    public static readonly DiagnosticDescriptor UnusedOutputInterface = new(
+        id: "PT0017",
+        title: "Output interface provided but not required",
+        messageFormat: "The Piet program does not require output, but the method provides an output parameter (TextWriter or PipeWriter)",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Hidden,
         isEnabledByDefault: true);
 }

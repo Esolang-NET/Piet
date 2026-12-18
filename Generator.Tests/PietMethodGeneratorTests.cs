@@ -2545,8 +2545,11 @@ public class MethodGeneratorTests
     }
 
     [Test]
-    public async Task Generator_WithLanguageVersionBelowCSharp8_ReportsLanguageVersionWarning(CancellationToken CancellationToken)
+    public async Task Generator_WithLanguageVersionBelowCSharp9_ReportsLanguageVersionWarning(CancellationToken CancellationToken)
     {
+        // Generated code assumes C# 9.0 (extended partial methods,
+        // `is not` patterns), so C# 8.0 warns as well as older
+        // versions; C# 9.0 does not.
         const string source = """
             namespace Demo;
 
@@ -2562,22 +2565,43 @@ public class MethodGeneratorTests
             0x00, 0x00, 0x00, 0x00,
         ]);
 
-        var driver = RunGeneratorsAndUpdateCompilationWithLanguageVersion(
+        foreach (var languageVersion in new[]
+        {
+            LanguageVersion.CSharp7_3,
+            LanguageVersion.CSharp8,
+        })
+        {
+            var driver = RunGeneratorsAndUpdateCompilationWithLanguageVersion(
+                source,
+                out _,
+                out _,
+                languageVersion,
+                [
+                    new TestAdditionalText("obj/black.png.piet.txt",
+                    MakeTransformedText("black.png", blackPng))
+                ],
+                CancellationToken: CancellationToken);
+            var runResult = driver.GetRunResult();
+            var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+
+            var warning = generatorDiagnostics.Single(static x => x.Id == "PT0012");
+            await Assert.That(warning.Severity).IsEqualTo(DiagnosticSeverity.Warning);
+            await Assert.That(warning.GetMessage()).Contains("C# 9.0");
+        }
+
+        var driver9 = RunGeneratorsAndUpdateCompilationWithLanguageVersion(
             source,
             out _,
             out _,
-            LanguageVersion.CSharp7_3,
+            LanguageVersion.CSharp9,
             [
                 new TestAdditionalText("obj/black.png.piet.txt",
                 MakeTransformedText("black.png", blackPng))
             ],
             CancellationToken: CancellationToken);
-        var runResult = driver.GetRunResult();
-        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
-
-        await Assert.That(generatorDiagnostics)
-            .Contains(static x => x.Id == "PT0012" && x.Severity == DiagnosticSeverity.Warning)
-            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        var diagnostics9 = driver9.GetRunResult().Results
+            .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        await Assert.That(diagnostics9).DoesNotContain(static x => x.Id == "PT0012");
     }
 
     [Test]
@@ -3347,9 +3371,12 @@ public partial class Sample
         try
         {
             var runResult = driver.GetRunResult();
-            await Assert.That(runResult.Diagnostics)
-                .IsEmpty()
-                .Because(string.Join("\n", runResult.Diagnostics.Select(static x => x.ToString())));
+            // The invalid value still falls back to the default, but
+            // it is no longer silent: PT0015 warns about it, and it
+            // is the only diagnostic.
+            var warning = runResult.Diagnostics.Single();
+            await Assert.That(warning.Id).IsEqualTo("PT0015");
+            await Assert.That(warning.Severity).IsEqualTo(DiagnosticSeverity.Warning);
 
             var generated = runResult.GeneratedTrees.Select(t => t.GetText(CancellationToken).ToString()).FirstOrDefault(x => x.Contains("partial void Run"));
             await Assert.That(generated)
@@ -3369,7 +3396,7 @@ public partial class Sample
     }
 
     [Test]
-    public async Task Generator_WithInlineDataUriMissingPayloadSeparator_ReportsImageNotFound(CancellationToken CancellationToken)
+    public async Task Generator_WithInlineDataUriMissingPayloadSeparator_ReportsInvalidDataUrl(CancellationToken CancellationToken)
     {
         const string source =
 """
@@ -3386,10 +3413,15 @@ public partial class Sample
         var runResult = driver.GetRunResult();
         var generatorDiagnostics = runResult.Results.SelectMany(r => r.Diagnostics).ToImmutableArray();
 
-        await Assert.That(generatorDiagnostics).Contains(x => x.Id == "PT0005");
+        // A data URL without the ',' separator is malformed, not a
+        // missing file: PT0014 (Error), and no misleading PT0005.
+        await Assert.That(generatorDiagnostics)
+            .Contains(static x => x.Id == "PT0014" && x.Severity == DiagnosticSeverity.Error)
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(generatorDiagnostics).DoesNotContain(static x => x.Id == "PT0005");
         await Assert.That(runResult.GeneratedTrees)
-            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("throw new global::System.NotImplementedException(\"PT0005"))
-            .Because("Expected throw for PT0005 was not generated.");
+            .Contains(tree => tree.GetText(CancellationToken).ToString().Contains("throw new global::System.NotImplementedException(\"PT0014"))
+            .Because("Expected throw for PT0014 was not generated.");
     }
 
     [Test]
@@ -4093,6 +4125,15 @@ public partial class Sample
             ("public partial struct Sample", "partial struct Sample"),
             ("public partial record struct Sample", "partial record struct Sample"),
             ("public partial interface Sample", "partial interface Sample"),
+            // readonly / ref are part of the type kind: a generated
+            // partial declaration that omits them does not merge with
+            // the user's declaration (kind mismatch), so they must be
+            // copied like record is. (ref record struct is not legal
+            // C#, so there is no such combination to copy.)
+            ("public readonly partial struct Sample", "readonly partial struct Sample"),
+            ("public ref partial struct Sample", "ref partial struct Sample"),
+            ("public readonly ref partial struct Sample", "readonly ref partial struct Sample"),
+            ("public readonly partial record struct Sample", "readonly partial record struct Sample"),
         ];
         foreach (var (typeDeclaration, expected) in cases)
         {
@@ -4105,7 +4146,7 @@ public partial class Sample
                     public partial string Run();
                 }
                 """;
-            var (diagnostics, generated, _) = RunCoverage(
+            var (diagnostics, generated, output) = RunCoverage(
                 source, CancellationToken, ProgramPngText());
 
             await Assert.That(diagnostics
@@ -4113,6 +4154,42 @@ public partial class Sample
                 .IsEmpty()
                 .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
             await Assert.That(generated).Contains(expected);
+            // The generated partial declaration must merge with the
+            // user's, i.e. the whole compilation must be error-free.
+            // The interface case is exempt: its generated method is a
+            // default interface implementation, which the net472
+            // reference assemblies used for the net48 target reject (CS8701)
+            // regardless of the declaration kind.
+            if (!expected.Contains("interface"))
+            {
+                await AssertNoErrors([], output, CancellationToken);
+            }
+        }
+
+        // The error stub (here: image file not found, PT0005) is also
+        // a partial declaration of the containing type, so it must
+        // copy readonly / ref too or it will not merge either.
+        foreach (var (typeDeclaration, expected) in cases)
+        {
+            var source = $$"""
+                namespace Demo;
+
+                {{typeDeclaration}}
+                {
+                    [Esolang.Piet.GeneratePietMethod("missing.png")]
+                    public partial string Run();
+                }
+                """;
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken);
+
+            await Assert.That(diagnostics).Contains(static x => x.Id == "PT0005")
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains(expected);
+            if (!expected.Contains("interface"))
+            {
+                await AssertNoErrors([], output, CancellationToken);
+            }
         }
     }
 
@@ -4347,14 +4424,51 @@ public partial class Sample
 
     [Test]
     [Timeout(Constant.Timeout)]
-    public async Task Generator_DataUrlUnsupportedMimeType_ReportsGeneratorFailure(CancellationToken CancellationToken)
+    public async Task Generator_DataUrlUnsupportedMimeType_ReportsInvalidDataUrlAndGeneratesOtherMethods(CancellationToken CancellationToken)
     {
-        var (diagnostics, _, _) = RunCoverage(
-            SampleSource("public partial string Run();", "data:image/png,abc"),
-            CancellationToken);
+        // An unsupported media type used to throw inside the
+        // generator (CS8785), taking every other Piet method in the
+        // compilation down with it. It is now a per-method PT0014
+        // error and the sibling method still generates.
+        const string source = """
+            namespace Demo;
 
-        await Assert.That(diagnostics).Contains(static x => x.Id == "CS8785")
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("data:image/png,abc")]
+                public partial string Bad();
+
+                [Esolang.Piet.GeneratePietMethod("data:text/ascii-piet,l_ C")]
+                public partial string Good();
+            }
+            """;
+        var (diagnostics, generated, _) = RunCoverage(source, CancellationToken);
+
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0014" && x.Severity == DiagnosticSeverity.Error)
             .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(diagnostics).DoesNotContain(static x => x.Id == "CS8785");
+        await Assert.That(generated).Contains("partial string Bad");
+        await Assert.That(generated).Contains("PT0014");
+        await Assert.That(generated).Contains("partial string Good");
+        await Assert.That(generated).Contains("PietRuntime");
+
+        // An empty media type is unsupported too (no RFC defaulting).
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();", "data:,l_ C"),
+            CancellationToken);
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0014" && x.Severity == DiagnosticSeverity.Error)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+
+        // A very long media type is abbreviated in the message.
+        var longMime = "data:" + new string('x', 200) + ",abc";
+        (diagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();", longMime),
+            CancellationToken);
+        var invalid = diagnostics.Single(static x => x.Id == "PT0014");
+        await Assert.That(invalid.GetMessage()).Contains("...");
+        await Assert.That(invalid.GetMessage().Length).IsLessThan(200);
     }
 
     [Test]
@@ -4378,7 +4492,8 @@ public partial class Sample
     {
         var payload = Convert.ToBase64String(MinimalLightRedPng);
 
-        // Unparsable codel-size header: falls back to the default.
+        // Unparsable codel-size header: falls back to the default,
+        // with a PT0015 warning instead of silence.
         var (diagnostics, generated, _) = RunCoverage(
             SampleSource("public partial string Run();"), CancellationToken,
             new TestAdditionalText(
@@ -4388,17 +4503,30 @@ public partial class Sample
                 .Where(static d => d.Severity == DiagnosticSeverity.Error))
             .IsEmpty()
             .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
         await Assert.That(generated).Contains("partial string Run");
+        await Assert.That(generated).Contains("codelSize: 1");
 
-        // Unknown language header: not recognized as a header line, so it
-        // remains in the payload and Base64 extraction fails.
-        (diagnostics, _, _) = RunCoverage(
+        // Unknown language header: the header line is still consumed
+        // (it no longer leaks into the payload and fails Base64
+        // extraction as PT0006); generation falls back to Piet with
+        // a PT0016 warning.
+        (diagnostics, generated, _) = RunCoverage(
             SampleSource("public partial string Run();"), CancellationToken,
             new TestAdditionalText(
                 "obj/program.png.piet.txt",
                 $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=Foo\n{payload}"));
-        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0006")
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
             .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(diagnostics).DoesNotContain(static x => x.Id == "PT0006");
+        await Assert.That(diagnostics
+                .Where(static d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty()
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial string Run");
 
         // Whitespace-only additional text matched by exact path.
         (diagnostics, _, _) = RunCoverage(
@@ -4543,5 +4671,337 @@ public partial class Sample
         await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
         await Assert.That(generatedText).Contains("__pietReadChar()");
         await Assert.That(generatedText).DoesNotContain("__pietReadNumber");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_AttributeInvalidCodelSize_WarnsAndFallsBack(CancellationToken CancellationToken)
+    {
+        // codelSize: -3 used to fall back silently to the PietImage
+        // value. The fallback stays; PT0015 now warns. codelSize: 0
+        // is the unspecified sentinel and does not warn.
+        var transformed = "// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=2\n// PIET_LANGUAGE=Piet\n"
+            + Convert.ToBase64String(MinimalLightRed2x2Png);
+        foreach (var (attribute, expectWarning) in new[]
+        {
+            ("[Esolang.Piet.GeneratePietMethod(\"program.png\", codelSize: -3)]", true),
+            ("[Esolang.Piet.GeneratePietMethod(\"program.png\", codelSize: 0)]", false),
+        })
+        {
+            var source = $$"""
+                namespace Demo;
+
+                public partial class Sample
+                {
+                    {{attribute}}
+                    public partial string Run();
+                }
+                """;
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken,
+                new TestAdditionalText("obj/program.png.piet.txt", transformed));
+
+            await AssertNoErrors(diagnostics, output, CancellationToken);
+            await Assert.That(generated).Contains("codelSize: 2");
+            if (expectWarning)
+            {
+                await Assert.That(diagnostics)
+                    .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+                    .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            }
+            else
+            {
+                await Assert.That(diagnostics).DoesNotContain(static x => x.Id == "PT0015");
+            }
+        }
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_AttributeInvalidLanguage_WarnsAndFallsBack(CancellationToken CancellationToken)
+    {
+        // (LanguageType)999 used to be cast through and silently
+        // treated as Piet, ignoring the PietImage language. The
+        // invalid value is now ignored (the header language wins)
+        // with a PT0016 warning.
+        var transformed = MakeTransformedText(
+            "dot.appp", Encoding.ASCII.GetBytes("~|"), "PietPlusPlus");
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("dot.appp", language: (Esolang.Piet.LanguageType)999)]
+                public partial string Run();
+            }
+            """;
+        var (diagnostics, generated, output) = RunCoverage(
+            source, CancellationToken,
+            new TestAdditionalText("obj/dot.appp.piet.txt", transformed));
+
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("PietPlusPlusRuntime");
+
+        // A negative value with a Piet header falls back to Piet.
+        const string negativeSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png", language: (Esolang.Piet.LanguageType)(-1))]
+                public partial string Run();
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            negativeSource, CancellationToken, ProgramPngText());
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial string Run");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_MetadataInvalidCodelSize_WarnsAndFallsBack(CancellationToken CancellationToken)
+    {
+        // CodelSize metadata that is not a positive integer ("abc"
+        // is covered in Generator_HeaderEdgeCases; "0" and "-3"
+        // used to reach the parser and surface as PT0006) now warns
+        // PT0015 and falls back to the default 1. The warning is
+        // reported even when the attribute overrides the value.
+        var payload = Convert.ToBase64String(MinimalLightRed2x2Png);
+        foreach (var value in new[] { "0", "-3", "" })
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                SampleSource("public partial string Run();"), CancellationToken,
+                new TestAdditionalText(
+                    "obj/program.png.piet.txt",
+                    $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE={value}\n// PIET_LANGUAGE=Piet\n{payload}"));
+
+            await AssertNoErrors(diagnostics, output, CancellationToken);
+            await Assert.That(diagnostics)
+                .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+                .Because($"CodelSize={value}: " +
+                    string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains("codelSize: 1");
+        }
+
+        const string overrideSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png", codelSize: 2)]
+                public partial string Run();
+            }
+            """;
+        var (overrideDiagnostics, overrideGenerated, overrideOutput) = RunCoverage(
+            overrideSource, CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=abc\n// PIET_LANGUAGE=Piet\n{payload}"));
+        await AssertNoErrors(overrideDiagnostics, overrideOutput, CancellationToken);
+        await Assert.That(overrideDiagnostics)
+            .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", overrideDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(overrideGenerated).Contains("codelSize: 2");
+
+        // A very long invalid value is abbreviated without splitting
+        // a surrogate pair at the cut point.
+        var longValue = new string('x', 60) + "\U0001F600" + "yyyy";
+        var (longDiagnostics, _, _) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE={longValue}\n// PIET_LANGUAGE=Piet\n{payload}"));
+        var longWarning = longDiagnostics.Single(static x => x.Id == "PT0015");
+        await Assert.That(longWarning.GetMessage()).Contains("...");
+        await Assert.That(longWarning.GetMessage()).DoesNotContain("\uD83D");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_MetadataInvalidLanguage_WarnsAndFallsBack(CancellationToken CancellationToken)
+    {
+        // Language="999" used to parse as an undefined enum value
+        // and silently run as Piet. It now warns PT0016 and falls
+        // back to Piet. A defined numeric value ("1") keeps working
+        // as PietPlusPlus without a warning.
+        var payload = Convert.ToBase64String(MinimalLightRedPng);
+        var (diagnostics, generated, output) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=999\n{payload}"));
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial string Run");
+
+        // A comma-separated combination is not a supported value,
+        // even though Enum.TryParse would accept it.
+        (diagnostics, generated, output) = RunCoverage(
+            SampleSource("public partial string Run();"), CancellationToken,
+            new TestAdditionalText(
+                "obj/program.png.piet.txt",
+                $"// PIET_IMAGE_PATH=program.png\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=Piet, PietPlusPlus\n{payload}"));
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics)
+            .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial string Run");
+
+        // Empty metadata value, and a warning even when the
+        // attribute argument overrides the invalid metadata.
+        var apppBytes = Convert.ToBase64String(Encoding.ASCII.GetBytes("~|"));
+        foreach (var (source, imagePath, languageValue, imagePayload) in new[]
+        {
+            (SampleSource("public partial string Run();"), "program.png", "", payload),
+            ("""
+                namespace Demo;
+
+                public partial class Sample
+                {
+                    [Esolang.Piet.GeneratePietMethod("dot.appp", language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                    public partial string Run();
+                }
+                """, "dot.appp", "Foo", apppBytes),
+        })
+        {
+            (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken,
+                new TestAdditionalText(
+                    $"obj/{imagePath}.piet.txt",
+                    $"// PIET_IMAGE_PATH={imagePath}\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE={languageValue}\n{imagePayload}"));
+            await AssertNoErrors(diagnostics, output, CancellationToken);
+            await Assert.That(diagnostics)
+                .Contains(static x => x.Id == "PT0016" && x.Severity == DiagnosticSeverity.Warning)
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains("partial string Run");
+        }
+
+        var apppPayload = Convert.ToBase64String(Encoding.ASCII.GetBytes("~|"));
+        (diagnostics, generated, output) = RunCoverage(
+            SampleSource("public partial string Run();", "dot.appp"), CancellationToken,
+            new TestAdditionalText(
+                "obj/dot.appp.piet.txt",
+                $"// PIET_IMAGE_PATH=dot.appp\n// PIET_CODEL_SIZE=1\n// PIET_LANGUAGE=1\n{apppPayload}"));
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics).DoesNotContain(static x => x.Id == "PT0016");
+        await Assert.That(generated).Contains("PietPlusPlusRuntime");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_DataUrlInvalidOrDuplicateCodelSize_WarnsAndFallsBack(CancellationToken CancellationToken)
+    {
+        // Non-positive codel-size values warn PT0015 and are ignored
+        // (default 1), like unparsable ones.
+        foreach (var imagePath in new[]
+        {
+            "data:text/ascii-piet;codel-size=0,l_ C",
+            "data:text/ascii-piet;codel-size=-3,l_ C",
+            "data:text/ascii-piet;codel-size,l_ C",
+            "data:text/ascii-piet;codel-size=,l_ C",
+        })
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                SampleSource("public partial string Run();", imagePath),
+                CancellationToken);
+            await AssertNoErrors(diagnostics, output, CancellationToken);
+            await Assert.That(diagnostics)
+                .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+                .Because($"{imagePath}: " +
+                    string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).Contains("codelSize: 1");
+        }
+
+        // A duplicate codel-size keeps the later value (as before)
+        // but warns instead of silently winning. The payload is two
+        // rows ("l_ C\nl_ C", Base64) so codelSize 2 is valid and
+        // distinguishable from the default 1.
+        var (duplicateDiagnostics, duplicateGenerated, duplicateOutput) = RunCoverage(
+            SampleSource(
+                "public partial string Run();",
+                "data:text/ascii-piet;codel-size=1;codel-size=2;base64,bF8gQwpsXyBD"),
+            CancellationToken);
+        await AssertNoErrors(duplicateDiagnostics, duplicateOutput, CancellationToken);
+        await Assert.That(duplicateDiagnostics)
+            .Contains(static x => x.Id == "PT0015" && x.Severity == DiagnosticSeverity.Warning)
+            .Because(string.Join("\n", duplicateDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(duplicateGenerated).Contains("codelSize: 2");
+
+        // A later invalid value does not overwrite the earlier one;
+        // one PT0015 warning names both the duplication and the
+        // invalid value.
+        (duplicateDiagnostics, duplicateGenerated, duplicateOutput) = RunCoverage(
+            SampleSource(
+                "public partial string Run();",
+                "data:text/ascii-piet;codel-size=2;codel-size=abc;base64,bF8gQwpsXyBD"),
+            CancellationToken);
+        await AssertNoErrors(duplicateDiagnostics, duplicateOutput, CancellationToken);
+        var combined = duplicateDiagnostics.Single(static x => x.Id == "PT0015");
+        await Assert.That(combined.Severity).IsEqualTo(DiagnosticSeverity.Warning);
+        await Assert.That(combined.GetMessage()).Contains("duplicate");
+        await Assert.That(combined.GetMessage()).Contains("abc");
+        await Assert.That(duplicateGenerated).Contains("codelSize: 2");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_WithUnusedOutputParameter_ReportsHiddenDiagnostic(CancellationToken CancellationToken)
+    {
+        // PT0017 is the output counterpart of PT0010: a TextWriter /
+        // PipeWriter parameter on a program with no output command.
+        // Hidden by default; generation still succeeds. A string
+        // return is not an unused output parameter and does not
+        // report it, and neither does a program that can output.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void RunText(System.IO.TextWriter output);
+
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void RunPipe(System.IO.Pipelines.PipeWriter output);
+
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial string RunString();
+
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial System.Collections.Generic.IEnumerable<byte> RunBytes();
+            }
+            """;
+        var (diagnostics, generated, output) = RunCoverage(
+            source, CancellationToken, ProgramPngText());
+
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(diagnostics.Count(
+                static x => x.Id == "PT0017" && x.Severity == DiagnosticSeverity.Hidden))
+            .IsEqualTo(2)
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial void RunText");
+        await Assert.That(generated).Contains("partial void RunPipe");
+
+        foreach (var declaration in new[]
+        {
+            "public partial void Run(System.IO.TextWriter output);",
+            "public partial void Run(System.IO.Pipelines.PipeWriter output);",
+        })
+        {
+            var (outputDiagnostics, _, _) = RunCoverage(
+                SampleSource(declaration, "output.png"),
+                CancellationToken,
+                new TestAdditionalText("obj/output.png.piet.txt",
+                    MakeTransformedText("output.png", TwoPixelOutputPng)));
+            await Assert.That(outputDiagnostics).DoesNotContain(static x => x.Id == "PT0017");
+        }
     }
 }

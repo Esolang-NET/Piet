@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using static Esolang.Generator.BindingError;
@@ -88,7 +89,14 @@ public partial class MethodGenerator : IIncrementalGenerator
         public string Source { get; } = source;
     }
 
-    readonly struct AdditionalImageFile(string path, string? text, int? codelSize = null, string? transformedOriginalPath = null, LanguageType? language = null)
+    readonly struct AdditionalImageFile(
+        string path,
+        string? text,
+        int? codelSize = null,
+        string? transformedOriginalPath = null,
+        LanguageType? language = null,
+        string? invalidCodelSizeDetail = null,
+        string? invalidLanguageDetail = null)
     {
         public string Path { get; } = path;
 
@@ -100,6 +108,15 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         public LanguageType? Language { get; } = language;
 
+        // Detail for PT0015 / PT0016 when the codel size / language
+        // specification carried by this file (PietImage metadata
+        // header, or data URL parameters) was invalid and ignored.
+        // The warning is reported by Emit, per method that resolves
+        // to this file, so an unused entry stays silent.
+        public string? InvalidCodelSizeDetail { get; } = invalidCodelSizeDetail;
+
+        public string? InvalidLanguageDetail { get; } = invalidLanguageDetail;
+
         public bool IsReadable => Text is not null;
         public static AdditionalImageFile Make(string path, string? text)
         {
@@ -107,12 +124,22 @@ public partial class MethodGenerator : IIncrementalGenerator
             {
                 return new(path, text);
             }
-            var codelSize = TryGetCodelSize(text, out var codelSize_) ? codelSize_ : (int?)null;
+            var codelSize = TryGetCodelSize(text, out var codelSize_, out var invalidCodelSizeDetail) ? codelSize_ : (int?)null;
             var transformedOriginalPath = TryGetTransformedOriginalImagePath(text, out var transformedImagePath) ? transformedImagePath : null;
-            var hasLanguage = TryGetLanguage(text, out var language_);
-            var skipLines = hasLanguage ? 3 : 2;
+            // A language header line is consumed even when its value
+            // is invalid; otherwise it would leak into the payload
+            // and fail Base64 extraction as a misleading PT0006.
+            var hasLanguageHeader = TryGetLanguage(text, out var language_, out var invalidLanguageDetail);
+            var skipLines = hasLanguageHeader ? 3 : 2;
             var newText = string.Join("\n", text.Split('\n').Skip(skipLines));
-            return new(path, newText, codelSize, transformedOriginalPath, hasLanguage ? language_ : null);
+            return new(
+                path,
+                newText,
+                codelSize,
+                transformedOriginalPath,
+                hasLanguageHeader && invalidLanguageDetail is null ? language_ : null,
+                invalidCodelSizeDetail,
+                invalidLanguageDetail);
         }
     }
 
@@ -258,7 +285,7 @@ public partial class MethodGenerator : IIncrementalGenerator
         var methodSymbol = (IMethodSymbol)source.TargetSymbol;
         var methodSyntax = (MethodDeclarationSyntax)source.TargetNode;
 
-        if (!IsLanguageVersionAtLeastCSharp8(currentLanguageVersion))
+        if (!IsLanguageVersionAtLeastCSharp9(currentLanguageVersion))
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.LanguageVersionTooLow,
@@ -271,14 +298,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             ? methodSymbol.ContainingNamespace.ToDisplayString()
             : null;
 
-        var typeKeyword = methodSymbol.ContainingType.TypeKind switch
-        {
-            TypeKind.Struct when methodSymbol.ContainingType.IsRecord => "record struct",
-            TypeKind.Struct => "struct",
-            TypeKind.Interface => "interface",
-            TypeKind.Class when methodSymbol.ContainingType.IsRecord => "record",
-            _ => "class",
-        };
+        var partialTypeDeclaration = GetPartialTypeDeclaration(methodSymbol.ContainingType);
 
         if (source.Attributes[0].ConstructorArguments.FirstOrDefault().Value is not string imagePath || string.IsNullOrWhiteSpace(imagePath))
         {
@@ -289,7 +309,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -308,7 +328,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -318,7 +338,36 @@ public partial class MethodGenerator : IIncrementalGenerator
             );
         }
 
-        if (TryResolveImagePath(imagePath, additionalImageFiles, out var duplicateImagePaths) is not { } resolvedImageFile)
+        var resolvedImageFileOrNull = TryResolveImagePath(
+            imagePath, additionalImageFiles, out var duplicateImagePaths, out var dataUrlErrorDetail);
+        if (dataUrlErrorDetail is not null)
+        {
+            // A malformed or unsupported data URL is a per-method
+            // error (PT0014); it must not throw inside the generator
+            // (CS8785 would stop every other Piet method in the
+            // compilation) and must not be misreported as a missing
+            // file (PT0005). The detail stays in the diagnostic; the
+            // generated throw message is fixed text, so a quote in
+            // the media type cannot break the generated code.
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.InvalidDataUrl,
+                methodSyntax.Identifier.GetLocation(),
+                methodSymbol.Name,
+                dataUrlErrorDetail));
+            return EmitErrorMethod(
+                methodSymbol,
+                ns,
+                partialTypeDeclaration,
+                null,
+                projectDirectory,
+                null,
+                null,
+                DiagnosticDescriptors.InvalidDataUrl.Id,
+                "Invalid data URL"
+            );
+        }
+
+        if (resolvedImageFileOrNull is not { } resolvedImageFile)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.ImageFileNotFound,
@@ -327,7 +376,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -351,9 +400,37 @@ public partial class MethodGenerator : IIncrementalGenerator
                 string.Join(", ", duplicateImagePaths.Select(static path => $"'{path}'"))));
         }
 
+        // Invalid codel size / language specifications carried by
+        // the resolved file (PietImage metadata, or data URL
+        // parameters) were ignored in favor of the fallback; warn
+        // instead of staying silent. This is reported even when the
+        // attribute overrides the value, because the specification
+        // itself is still wrong.
+        var optionSource = imagePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            ? $"in the data URL on the method '{methodSymbol.Name}'"
+            : $"in the PietImage metadata for '{resolvedImageFile.TransformedOriginalPath ?? resolvedImageFile.Path}'";
+        if (resolvedImageFile.InvalidCodelSizeDetail is { } invalidCodelSizeDetail)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.InvalidCodelSize,
+                methodSyntax.Identifier.GetLocation(),
+                optionSource,
+                invalidCodelSizeDetail));
+        }
+
+        if (resolvedImageFile.InvalidLanguageDetail is { } invalidLanguageDetail)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.InvalidLanguage,
+                methodSyntax.Identifier.GetLocation(),
+                optionSource,
+                invalidLanguageDetail));
+        }
+
         // 属性でCodelSize指定があればそれを優先、なければ追加ファイルのPIET_CODEL_SIZEコメントを使う
         var codelSize = resolvedImageFile.CodelSize ?? DefaultCodelSize;
-        // 属性引数（2つ目以降）にcodelSizeがあれば上書き
+        // 属性引数（2つ目以降）にcodelSizeがあれば上書き。
+        // 0は未指定センチネル（警告なし）、負数は不正値として無視しPT0015で警告する。
         if (source.Attributes[0].ConstructorArguments.Length > 1)
         {
             var arg = source.Attributes[0].ConstructorArguments[1];
@@ -361,17 +438,39 @@ public partial class MethodGenerator : IIncrementalGenerator
             {
                 codelSize = attrCodelSize;
             }
+            else if (arg.Value is int invalidAttrCodelSize && invalidAttrCodelSize < 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.InvalidCodelSize,
+                    methodSyntax.Identifier.GetLocation(),
+                    $"in the GeneratePietMethod attribute on the method '{methodSymbol.Name}'",
+                    $"'{invalidAttrCodelSize}' is not a positive integer and is ignored"));
+            }
         }
 
         // 属性引数（3つ目）にlanguageがあればそれを優先、なければ追加ファイルのPIET_LANGUAGEコメントを使う
         // Note: Roslyn includes default parameter values in ConstructorArguments, so we only override
         // the header-based language if the attribute value is non-default (non-Piet).
+        // An undefined value (e.g. (LanguageType)999) is ignored in
+        // favor of the header/default language, with a PT0016 warning.
         var language = resolvedImageFile.Language ?? LanguageType.Piet;
         if (source.Attributes[0].ConstructorArguments.Length > 2)
         {
             var arg = source.Attributes[0].ConstructorArguments[2];
-            if (arg.Value is int langVal && langVal != (int)LanguageType.Piet)
+            if (arg.Value is int langVal
+                && langVal != (int)LanguageType.Piet
+                && Enum.IsDefined(typeof(LanguageType), (LanguageType)langVal))
+            {
                 language = (LanguageType)langVal;
+            }
+            else if (arg.Value is int invalidLangVal && invalidLangVal != (int)LanguageType.Piet)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.InvalidLanguage,
+                    methodSyntax.Identifier.GetLocation(),
+                    $"in the GeneratePietMethod attribute on the method '{methodSymbol.Name}'",
+                    $"'{invalidLangVal}' is not a defined LanguageType value and is ignored"));
+            }
         }
 
         if (methodSymbol.TypeParameters.Length > 0)
@@ -383,7 +482,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -404,7 +503,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -425,7 +524,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -449,7 +548,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -467,7 +566,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -489,7 +588,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             return EmitErrorMethod(
                 methodSymbol,
                 ns,
-                typeKeyword,
+                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -524,6 +623,16 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSyntax.Identifier.GetLocation()));
         }
 
+        // The output counterpart of PT0010. Only an explicit output
+        // parameter counts: a string / byte-sequence return type is
+        // the method's result shape, not an unused parameter.
+        if (!mightUseOutput && binding.OutputKind is MethodOutputKind.TextWriter or MethodOutputKind.PipeWriter)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.UnusedOutputInterface,
+                methodSyntax.Identifier.GetLocation()));
+        }
+
         var containingTypeName = methodSymbol.ContainingType.Name;
         var staticModifier = methodSymbol.IsStatic ? " static" : string.Empty;
         var asyncModifier = binding.IsAsync ? " async" : string.Empty;
@@ -546,7 +655,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             code.AppendLine();
         }
 
-        code.Append("partial ").Append(typeKeyword).Append(' ').Append(containingTypeName).AppendLine();
+        code.Append(partialTypeDeclaration).Append(' ').Append(containingTypeName).AppendLine();
         code.AppendLine("{");
         // 使用データを表す属性
         code.Append("    ");
@@ -702,8 +811,9 @@ public partial class MethodGenerator : IIncrementalGenerator
         // the runtime's shared throw helper rather than a per-method
         // throw delegate.
         var isAsync = baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable;
-        // Generated code already requires C# 8+ (#nullable enable),
-        // so null! is available for omitted delegates.
+        // Generated code already requires C# 9+ (extended partial
+        // methods, `is not` patterns; see PT0012), so null! is
+        // available for omitted delegates.
         var nullReadExpr = "null!";
         var readNumberExpr = !mightUseInputNumber ? nullReadExpr
             : binding.InputKind == MethodInputKind.None
@@ -1260,6 +1370,30 @@ public partial class MethodGenerator : IIncrementalGenerator
         return Uri.UnescapeDataString(baseUri.MakeRelativeUri(fullUri).ToString());
     }
 
+    // The partial declaration of the containing type, e.g.
+    // "readonly ref partial struct". Accessibility, abstract, static,
+    // and sealed are deliberately not copied: a partial declaration
+    // that omits them merges with the user's declaration, which
+    // carries the real modifiers. readonly, ref, and record are
+    // copied because they are part of the type kind and must agree
+    // across partial parts, or the generated part does not merge
+    // (matching the Brainfuck generator's
+    // Utils.ToTypeDeclarationBeforeOpeningBrace).
+    static string GetPartialTypeDeclaration(INamedTypeSymbol containingType)
+    {
+        var typeKeyword = containingType.TypeKind switch
+        {
+            TypeKind.Struct when containingType.IsRecord => "record struct",
+            TypeKind.Struct => "struct",
+            TypeKind.Interface => "interface",
+            TypeKind.Class when containingType.IsRecord => "record",
+            _ => "class",
+        };
+        var modifiers = (containingType.IsReadOnly ? "readonly " : string.Empty)
+            + (containingType.IsRefLikeType ? "ref " : string.Empty);
+        return $"{modifiers}partial {typeKeyword}";
+    }
+
     static string GetAccessibility(Accessibility accessibility) => accessibility switch
     {
         Accessibility.Public => "public",
@@ -1376,8 +1510,8 @@ public partial class MethodGenerator : IIncrementalGenerator
 
     // Default means the latest supported version; Latest, Preview and
     // LatestMajor all sort above every numbered version.
-    static bool IsLanguageVersionAtLeastCSharp8(LanguageVersion languageVersion)
-        => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp8;
+    static bool IsLanguageVersionAtLeastCSharp9(LanguageVersion languageVersion)
+        => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp9;
 
     static bool IsLanguageVersionAtLeastCSharp11(LanguageVersion languageVersion)
         => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp11;
@@ -1387,15 +1521,25 @@ public partial class MethodGenerator : IIncrementalGenerator
     // before) and their paths are returned through
     // duplicateImagePaths so the caller can report PT0009; it stays
     // empty when the mapping is unique (or there is no match).
-    static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles, out ImmutableArray<string> duplicateImagePaths)
+    // A malformed or unsupported data URL returns null with
+    // dataUrlErrorDetail set, so the caller reports PT0014 instead
+    // of PT0005 (or throwing, which would surface as CS8785 and
+    // stop generation for every other method).
+    static AdditionalImageFile? TryResolveImagePath(
+        string imagePath,
+        ImmutableArray<AdditionalImageFile> additionalImageFiles,
+        out ImmutableArray<string> duplicateImagePaths,
+        out string? dataUrlErrorDetail)
     {
         duplicateImagePaths = [];
+        dataUrlErrorDetail = null;
         const string dataUrlStarts = "data:";
         if (imagePath.StartsWith(dataUrlStarts, StringComparison.OrdinalIgnoreCase))
         {
             var bodyStartIndex = imagePath.IndexOf(",", dataUrlStarts.Length);
             if (bodyStartIndex < 0)
             {
+                dataUrlErrorDetail = "it has no ',' separator between the header and the payload";
                 return null;
             }
             var header = imagePath[dataUrlStarts.Length..bodyStartIndex];
@@ -1416,33 +1560,68 @@ public partial class MethodGenerator : IIncrementalGenerator
             else if (contentType == "image/x-portable-pixmap")
                 ext = ".ppm";
             else
-                throw new Exception($" not support mime-type is {contentType}");
+            {
+                dataUrlErrorDetail = $"the media type '{Abbreviate(contentType)}' is not supported";
+                return null;
+            }
 
+            // Invalid or duplicate codel-size parameters keep the
+            // previous fallback (an invalid value is ignored, a
+            // later valid value wins) but are collected into one
+            // PT0015 detail instead of passing silently.
+            var codelSizeIssues = new List<string>();
+            var seenCodelSize = false;
+            var duplicateCodelSizeReported = false;
             foreach (var text in headers.Skip(1))
             {
-                var text_ = text.Trim().ToLowerInvariant();
-                if (text_ == "base64")
+                var segment = text.Trim();
+                if (segment.Equals("base64", StringComparison.OrdinalIgnoreCase))
                 {
                     isBase64 = true;
                     continue;
                 }
-                else if (text_.StartsWith("codel-size="))
+                // Recognize the parameter by name so a bare
+                // "codel-size" (no '=value') also warns instead of
+                // being skipped like an unknown parameter. The name
+                // match is case-insensitive; the value is kept as
+                // written for the diagnostic message.
+                var equalsIndex = segment.IndexOf('=');
+                var parameterName = (equalsIndex < 0 ? segment : segment[..equalsIndex].Trim())
+                    .ToLowerInvariant();
+                if (parameterName == "codel-size")
                 {
-                    var sizeText = text_["codel-size=".Length..];
-                    if (int.TryParse(sizeText, out var codelSize_))
+                    if (seenCodelSize && !duplicateCodelSizeReported)
+                    {
+                        duplicateCodelSizeReported = true;
+                        codelSizeIssues.Add("duplicate 'codel-size' parameters are specified");
+                    }
+                    seenCodelSize = true;
+                    var sizeText = equalsIndex < 0 ? string.Empty : segment[(equalsIndex + 1)..].Trim();
+                    if (int.TryParse(sizeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var codelSize_) && codelSize_ > 0)
                     {
                         codelSize = codelSize_;
+                    }
+                    else
+                    {
+                        codelSizeIssues.Add($"'{Abbreviate(sizeText)}' is not a positive integer and is ignored");
                     }
                     continue;
                 }
             }
+            var invalidCodelSizeDetail = codelSizeIssues.Count > 0
+                ? string.Join("; ", codelSizeIssues)
+                : null;
             if (isBase64)
             {
-                return new AdditionalImageFile(imagePath, text: body, codelSize: codelSize, transformedOriginalPath: ext);
+                return new AdditionalImageFile(
+                    imagePath, text: body, codelSize: codelSize, transformedOriginalPath: ext,
+                    invalidCodelSizeDetail: invalidCodelSizeDetail);
             }
 
             // Data URIスキームは直接扱う
-            return new AdditionalImageFile(imagePath, text: Convert.ToBase64String(Encoding.UTF8.GetBytes(body)), codelSize, transformedOriginalPath: ext);
+            return new AdditionalImageFile(
+                imagePath, text: Convert.ToBase64String(Encoding.UTF8.GetBytes(body)), codelSize,
+                transformedOriginalPath: ext, invalidCodelSizeDetail: invalidCodelSizeDetail);
         }
 
         if (additionalImageFiles.IsDefaultOrEmpty)
@@ -1483,9 +1662,17 @@ public partial class MethodGenerator : IIncrementalGenerator
             || (additionalImageFile.TransformedOriginalPath is { Length: > 0 } transformedImagePath
                 && IsMatchingPath(normalizedImagePath, transformedImagePath));
 
-    static bool TryGetCodelSize(string text, out int codelSize)
+    // Reads the PIET_CODEL_SIZE header. A present but invalid value
+    // (not a positive integer) returns false with
+    // invalidDetail set for PT0015; the caller falls back to the
+    // default codel size (or the attribute value). Note that,
+    // unlike the attribute argument, 0 is not an unspecified
+    // sentinel here: the PietImage targets already substitute 1
+    // when the metadata is empty, so a literal 0 is a mistake.
+    static bool TryGetCodelSize(string text, out int codelSize, out string? invalidDetail)
     {
         codelSize = 0;
+        invalidDetail = null;
 
         const string prefix = "// PIET_CODEL_SIZE=";
         var firstLine = GetSecondLine(text);
@@ -1495,8 +1682,9 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
 
         var sizeText = firstLine[prefix.Length..].Trim();
-        if (!int.TryParse(sizeText, out codelSize))
+        if (!int.TryParse(sizeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out codelSize) || codelSize <= 0)
         {
+            invalidDetail = $"'{Abbreviate(sizeText)}' is not a positive integer and is ignored";
             return false;
         }
 
@@ -1568,28 +1756,66 @@ public partial class MethodGenerator : IIncrementalGenerator
         return text[thirdStart..thirdEnd].Replace("\r", string.Empty);
     }
 
-    internal static bool TryGetLanguage(string text, out LanguageType language)
+    // Reads the PIET_LANGUAGE header. Returns true when the header
+    // line is present, even if its value is invalid, so the caller
+    // consumes the line instead of leaking it into the payload. An
+    // invalid value (an unknown name, or a number that is not a
+    // defined LanguageType value such as 999) sets invalidDetail
+    // for PT0016 and leaves language at Piet; a defined numeric
+    // value (0 / 1) keeps working as before. Matching is explicit
+    // rather than Enum.TryParse, which would also accept
+    // comma-separated combinations such as "Piet, PietPlusPlus".
+    internal static bool TryGetLanguage(string text, out LanguageType language, out string? invalidDetail)
     {
         language = LanguageType.Piet;
+        invalidDetail = null;
         if (text is null) return false;
         const string prefix = "// PIET_LANGUAGE=";
         var thirdLine = GetThirdLine(text);
         if (!thirdLine.StartsWith(prefix, StringComparison.Ordinal))
             return false;
         var langText = thirdLine[prefix.Length..].Trim();
-        if (Enum.TryParse(langText, out LanguageType parsed))
+        LanguageType? parsed = langText switch
         {
-            language = parsed;
+            "Piet" or "0" => LanguageType.Piet,
+            "PietPlusPlus" or "1" => LanguageType.PietPlusPlus,
+            _ => null,
+        };
+        if (parsed is { } definedLanguage)
+        {
+            language = definedLanguage;
             return true;
         }
-        return false;
+        invalidDetail = $"'{Abbreviate(langText)}' is not a supported language (Piet or PietPlusPlus) and is ignored";
+        return true;
     }
 
     /// <summary>
-    /// Test helper: returns 0 (Piet), 1 (PietPlusPlus), or null (not found) from the .piet.txt header.
+    /// Test helper: returns 0 (Piet), 1 (PietPlusPlus), or null (not
+    /// found, or an invalid value) from the .piet.txt header.
     /// </summary>
     internal static int? TryGetLanguageInt(string text)
-        => TryGetLanguage(text, out var lang) ? (int)lang : (int?)null;
+        => TryGetLanguage(text, out var lang, out var invalidDetail) && invalidDetail is null
+            ? (int)lang
+            : (int?)null;
+
+    // User-supplied option values are echoed in diagnostic
+    // messages; cap their length so a huge value cannot flood the
+    // build log.
+    static string Abbreviate(string value)
+    {
+        var singleLine = value.Replace("\r", " ").Replace("\n", " ");
+        if (singleLine.Length <= 64)
+        {
+            return singleLine;
+        }
+        var cut = 61;
+        if (char.IsHighSurrogate(singleLine[cut - 1]))
+        {
+            cut--;
+        }
+        return singleLine[..cut] + "...";
+    }
 
     static bool IsMatchingPath(string normalizedExpectedPath, string normalizedCandidatePath)
     {
@@ -1717,7 +1943,7 @@ public partial class MethodGenerator : IIncrementalGenerator
     static (EmittedMethod, GeneratorFeatures) EmitErrorMethod(
         IMethodSymbol methodSymbol,
         string? ns,
-        string typeKeyword,
+        string partialTypeDeclaration,
         AdditionalImageFile? additionalImageFile,
         string? projectDirectory,
         int? codelSize,
@@ -1733,7 +1959,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             sb.AppendLine();
         }
 
-        sb.Append("partial ").Append(typeKeyword).Append(' ')
+        sb.Append(partialTypeDeclaration).Append(' ')
           .Append(methodSymbol.ContainingType.Name).AppendLine();
         sb.AppendLine("{");
 
