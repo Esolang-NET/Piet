@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `dotnet-piet-mcp`: shortened the MCP Registry `server.json` description to 92 characters. The 4.0.0 description was 162 characters, over the registry's 100-character limit, so publishing 4.0.0 to the registry failed validation (422); the shortened text still names `piet_run`, `piet_step` with state tokens, and `piet_parse`. No package behavior changed, and the registry entry for 4.0.0 references the already-published NuGet package, so no re-release was needed.
+
 ## [4.0.0] - 2026-12-18
 
 This is the stable 4.0.0 release. It consolidates the 4.0.0 prerelease line
