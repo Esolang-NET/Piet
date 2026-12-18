@@ -482,6 +482,194 @@ public class MethodGeneratorTests
 
     [Test]
     [Timeout(Constant.Timeout)]
+    public async Task Generator_WithDuplicateImagePathMapping_ReportsWarningDiagnostic(CancellationToken CancellationToken)
+    {
+        // Two PietImage items whose transformed texts both claim the
+        // logical path used by the attribute: resolution used to pick
+        // the first silently instead of reporting PT0009.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void Run();
+            }
+            """;
+
+        var transformed = MakeTransformedText("program.png", MinimalLightRedPng);
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            [
+                new TestAdditionalText("obj/a/program.png.piet.txt", transformed),
+                new TestAdditionalText("obj/b/program.png.piet.txt", transformed),
+            ],
+            CancellationToken: CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var duplicates = generatorDiagnostics.Where(static x => x.Id == "PT0009").ToArray();
+
+        await Assert.That(duplicates.Length)
+            .IsEqualTo(1)
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(duplicates[0].Severity).IsEqualTo(DiagnosticSeverity.Warning);
+
+        // The message names the image path from the attribute and
+        // lists every AdditionalFiles path mapped to it, so the
+        // conflicting entries can be found from the diagnostic alone.
+        var message = duplicates[0].GetMessage();
+        await Assert.That(message).Contains("'program.png'");
+        await Assert.That(message).Contains("obj/a/program.png.piet.txt");
+        await Assert.That(message).Contains("obj/b/program.png.piet.txt");
+
+        // PT0009 is a warning: generation continues with the first
+        // matching entry, as it did before the diagnostic existed.
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees
+            .Select(tree => tree.GetText(CancellationToken).ToString()));
+        await Assert.That(generatedText).Contains("partial void Run()");
+        await Assert.That(generatedText).Contains("obj/a/program.png.piet.txt");
+        await Assert.That(generatedText).DoesNotContain("obj/b/program.png.piet.txt");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_WithDuplicateAdditionalFilePaths_ReportsWarningDiagnostic(CancellationToken CancellationToken)
+    {
+        // The same ambiguity through the physical AdditionalFiles
+        // paths alone: both entries end with the attribute's image
+        // path, while their transformed logical paths do not match
+        // it at all, so only the physical-path matching can produce
+        // the duplicate.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void Run();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            [
+                new TestAdditionalText("samples/program.png",
+                    MakeTransformedText("samples/a.png", MinimalLightRedPng)),
+                new TestAdditionalText("other/program.png",
+                    MakeTransformedText("other/b.png", MinimalLightRedPng)),
+            ],
+            CancellationToken: CancellationToken);
+        var generatorDiagnostics = driver.GetRunResult().Results
+            .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var duplicates = generatorDiagnostics.Where(static x => x.Id == "PT0009").ToArray();
+
+        await Assert.That(duplicates.Length)
+            .IsEqualTo(1)
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(duplicates[0].Severity).IsEqualTo(DiagnosticSeverity.Warning);
+        var message = duplicates[0].GetMessage();
+        await Assert.That(message).Contains("'program.png'");
+        await Assert.That(message).Contains("samples/program.png");
+        await Assert.That(message).Contains("other/program.png");
+
+        // Generation continues with the first matching entry.
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        var generatedText = string.Join("\n", driver.GetRunResult().GeneratedTrees
+            .Select(tree => tree.GetText(CancellationToken).ToString()));
+        await Assert.That(generatedText).Contains("samples/program.png");
+        await Assert.That(generatedText).DoesNotContain("other/program.png");
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_WithSingleEntryMatchingByPathAndLogicalPath_GeneratesMethod(CancellationToken CancellationToken)
+    {
+        // One entry matching through both its physical path and its
+        // transformed logical path is a single mapping, not a
+        // duplicate; an unrelated second entry does not change that.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void Run();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            [
+                new TestAdditionalText("obj/program.png",
+                    MakeTransformedText("program.png", MinimalLightRedPng)),
+                new TestAdditionalText("obj/other.png.piet.txt",
+                    MakeTransformedText("other.png", MinimalLightRedPng)),
+            ],
+            CancellationToken: CancellationToken);
+        var generatorDiagnostics = driver.GetRunResult().Results
+            .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+
+        await Assert.That(generatorDiagnostics)
+            .DoesNotContain(static x => x.Id == "PT0009")
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_WithThreeEntriesMatchingByPathAndLogicalPath_ListsAllPaths(CancellationToken CancellationToken)
+    {
+        // Cross matching: one entry matches by its physical path,
+        // one by its transformed logical path, and one by both.
+        // All three are listed in the single PT0009 message.
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial void Run();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            [
+                new TestAdditionalText("samples/program.png",
+                    MakeTransformedText("samples/a.png", MinimalLightRedPng)),
+                new TestAdditionalText("obj/b/program.png.piet.txt",
+                    MakeTransformedText("program.png", MinimalLightRedPng)),
+                new TestAdditionalText("other/program.png",
+                    MakeTransformedText("program.png", MinimalLightRedPng)),
+            ],
+            CancellationToken: CancellationToken);
+        var generatorDiagnostics = driver.GetRunResult().Results
+            .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var duplicates = generatorDiagnostics.Where(static x => x.Id == "PT0009").ToArray();
+
+        await Assert.That(duplicates.Length)
+            .IsEqualTo(1)
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(duplicates[0].Severity).IsEqualTo(DiagnosticSeverity.Warning);
+        var message = duplicates[0].GetMessage();
+        await Assert.That(message).Contains("'program.png'");
+        await Assert.That(message).Contains("samples/program.png");
+        await Assert.That(message).Contains("obj/b/program.png.piet.txt");
+        await Assert.That(message).Contains("other/program.png");
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
     public async Task Generator_WithInvalidImageFormat_ReportsDiagnostic(CancellationToken CancellationToken)
     {
         const string source = """

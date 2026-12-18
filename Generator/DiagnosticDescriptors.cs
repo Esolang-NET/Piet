@@ -103,9 +103,9 @@ public static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor DuplicateImagePathMapping = new(
         id: "PT0009",
         title: "Duplicate image path mapping",
-        messageFormat: "The Piet image path '{0}' is mapped by multiple AdditionalFiles entries",
+        messageFormat: "The Piet image path '{0}' is mapped by multiple AdditionalFiles entries: {1}",
         category: Category,
-        defaultSeverity: DiagnosticSeverity.Error,
+        defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     /// <summary>

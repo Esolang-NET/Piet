@@ -318,7 +318,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             );
         }
 
-        if (TryResolveImagePath(imagePath, additionalImageFiles) is not { } resolvedImageFile)
+        if (TryResolveImagePath(imagePath, additionalImageFiles, out var duplicateImagePaths) is not { } resolvedImageFile)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.ImageFileNotFound,
@@ -335,6 +335,20 @@ public partial class MethodGenerator : IIncrementalGenerator
                 DiagnosticDescriptors.ImageFileNotFound.Id,
                 $"Image file {imagePath} not found"
             );
+        }
+
+        if (!duplicateImagePaths.IsDefaultOrEmpty)
+        {
+            // PT0009 is a warning: generation continues with the
+            // first matching entry (the previous silent behavior),
+            // but the ambiguity is no longer invisible. The message
+            // lists every AdditionalFiles path mapped to the image
+            // path so the conflicting entries can be located.
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.DuplicateImagePathMapping,
+                methodSyntax.Identifier.GetLocation(),
+                imagePath,
+                string.Join(", ", duplicateImagePaths.Select(static path => $"'{path}'"))));
         }
 
         // 属性でCodelSize指定があればそれを優先、なければ追加ファイルのPIET_CODEL_SIZEコメントを使う
@@ -1368,8 +1382,14 @@ public partial class MethodGenerator : IIncrementalGenerator
     static bool IsLanguageVersionAtLeastCSharp11(LanguageVersion languageVersion)
         => languageVersion == LanguageVersion.Default || languageVersion >= LanguageVersion.CSharp11;
 
-    static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles)
+    // Resolves the attribute's image path to an AdditionalFiles
+    // entry. When several entries match, the first one wins (as
+    // before) and their paths are returned through
+    // duplicateImagePaths so the caller can report PT0009; it stays
+    // empty when the mapping is unique (or there is no match).
+    static AdditionalImageFile? TryResolveImagePath(string imagePath, ImmutableArray<AdditionalImageFile> additionalImageFiles, out ImmutableArray<string> duplicateImagePaths)
     {
+        duplicateImagePaths = [];
         const string dataUrlStarts = "data:";
         if (imagePath.StartsWith(dataUrlStarts, StringComparison.OrdinalIgnoreCase))
         {
@@ -1432,28 +1452,36 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         var normalizedImagePath = NormalizePath(imagePath);
 
+        AdditionalImageFile? resolvedImageFile = null;
+        var matchedPaths = ImmutableArray.CreateBuilder<string>();
         foreach (var additionalImageFile in additionalImageFiles)
         {
-            var normalizedAdditionalPath = NormalizePath(additionalImageFile.Path);
-            if (string.Equals(normalizedAdditionalPath, normalizedImagePath, StringComparison.OrdinalIgnoreCase))
+            if (!IsImagePathMatch(normalizedImagePath, additionalImageFile))
             {
-                return additionalImageFile;
+                continue;
             }
 
-            if (normalizedAdditionalPath.EndsWith("/" + normalizedImagePath, StringComparison.OrdinalIgnoreCase))
-            {
-                return additionalImageFile;
-            }
-
-            if (!string.IsNullOrEmpty(additionalImageFile.TransformedOriginalPath) && additionalImageFile is { TransformedOriginalPath: { } transformedImagePath }
-                && IsMatchingPath(normalizedImagePath, transformedImagePath))
-            {
-                return additionalImageFile;
-            }
+            matchedPaths.Add(additionalImageFile.Path);
+            resolvedImageFile ??= additionalImageFile;
         }
 
-        return null;
+        if (matchedPaths.Count > 1)
+        {
+            duplicateImagePaths = matchedPaths.ToImmutable();
+        }
+
+        return resolvedImageFile;
     }
+
+    // An entry matches when the image path equals, or is a trailing
+    // path segment sequence of, either the entry's own path or the
+    // original image path recorded in its transformed text
+    // (PIET_IMAGE_PATH, i.e. the PietImage logical path). Matching
+    // through both still counts as the single entry it is.
+    static bool IsImagePathMatch(string normalizedImagePath, AdditionalImageFile additionalImageFile)
+        => IsMatchingPath(normalizedImagePath, NormalizePath(additionalImageFile.Path))
+            || (additionalImageFile.TransformedOriginalPath is { Length: > 0 } transformedImagePath
+                && IsMatchingPath(normalizedImagePath, transformedImagePath));
 
     static bool TryGetCodelSize(string text, out int codelSize)
     {
