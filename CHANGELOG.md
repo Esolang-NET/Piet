@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-18
+
 ### Added
 
 - Release workflow: GitHub Releases now automatically include standalone Native AOT executable zips (`dotnet-piet-<tag>-<rid>.zip` and `dotnet-piet-mcp-<tag>-<rid>.zip` for win-x64, linux-x64, osx-x64, and osx-arm64), each holding the executable flat alongside the `libSkiaSharp` it needs for image decoding and conversion, extracted from the corresponding RID tool package and covered by the same build provenance attestation as the packages. The 4.0.0 zips were assembled and uploaded by hand; from the next release on they are produced by the workflow.
@@ -255,7 +257,8 @@ CancellationToken)` signature change from `4.0.0-alpha.2`.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/Esolang-NET/Piet/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...v4.0.0
 [4.0.0-alpha.2]: https://github.com/Esolang-NET/Piet/compare/v4.0.0-alpha...v4.0.0-alpha.2
 [4.0.0-alpha]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...v4.0.0-alpha
