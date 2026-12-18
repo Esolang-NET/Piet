@@ -3,7 +3,7 @@
   "name": "io.github.Esolang-NET/piet-mcp",
   "title": "Piet (Esolang-NET)",
   "description": "Run and debug Piet and Piet++ programs from AI agents: bounded piet_run, step-by-step piet_step with resumable state tokens, and piet_parse image/text conversion.",
-  "version": "4.0.0-alpha.4",
+  "version": "4.0.0",
   "repository": {
     "url": "https://github.com/Esolang-NET/Piet",
     "source": "github"
@@ -13,7 +13,7 @@
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "dotnet-piet-mcp",
-      "version": "4.0.0-alpha.4",
+      "version": "4.0.0",
       "runtimeHint": "dnx",
       "transport": {
         "type": "stdio"
