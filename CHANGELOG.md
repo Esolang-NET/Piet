@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Esolang.Piet.Generator`: `PT0009` (duplicate image path mapping) is now actually reported. The diagnostic was declared and documented but never emitted, so when multiple `AdditionalFiles` entries matched the attribute's image path — through their own paths or through the `PietImage` logical path recorded in the transformed text — the first entry silently won. It is now a warning (it was declared as an error): generation continues with the first matching entry, and the message lists every `AdditionalFiles` path mapped to the image path so the conflicting entries can be located. A single entry matching through both its own path and its logical path is one mapping and does not warn.
+
 ## [4.0.0] - 2026-12-18
 
 This is the stable 4.0.0 release. It consolidates the 4.0.0 prerelease line
