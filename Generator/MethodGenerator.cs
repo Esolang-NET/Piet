@@ -730,6 +730,18 @@ public partial class MethodGenerator : IIncrementalGenerator
 
         var stringInputExpression = GetStringInputExpression(binding, methodSymbol, types);
 
+        // Reader/writer parameters may be declared nullable; a null
+        // argument is treated as TextReader.Null / TextWriter.Null
+        // (input reads as EOF, output is discarded) instead of
+        // dereferencing or passing on the maybe-null value, which
+        // would warn CS8602/CS8604 in the generated code. The
+        // parameter is captured into a local once, so the delegates
+        // below never re-evaluate it; PipeReader/PipeWriter have no
+        // Null singleton, so their delegates guard the captured
+        // local and return EOF / discard the byte instead. The
+        // shared TextReader.Null / TextWriter.Null singletons are
+        // never disposed.
+
         switch (binding)
         {
             case { InputKind: MethodInputKind.String } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
@@ -775,10 +787,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
-                    var __line = {{binding.InputExpression}}.ReadLine();
+                    var __line = __pietTextReader.ReadLine();
                     if (__line is null) return null;
                     return int.TryParse(__line, out var __n) ? __n : (int?)null;
                 }
@@ -786,18 +801,21 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 int? __pietReadChar()
                 {
-                    var __ch = {{binding.InputExpression}}.Read();
+                    var __ch = __pietTextReader.Read();
                     return __ch < 0 ? (int?)null : __ch;
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
             #if NET7_0_OR_GREATER
-                    var __lineTask = {{binding.InputExpression}}.ReadLineAsync(__ct);
+                    var __lineTask = __pietTextReader.ReadLineAsync(__ct);
                     if (__lineTask.IsCompletedSuccessfully)
                     {
                         var __line = __lineTask.Result;
@@ -808,7 +826,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
                     async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited(global::System.Threading.CancellationToken ___ct)
                     {
-                        var __line = await {{binding.InputExpression}}.ReadLineAsync(___ct).ConfigureAwait(false);
+                        var __line = await __pietTextReader.ReadLineAsync(___ct).ConfigureAwait(false);
                         if (__line is null) return null;
                         return int.TryParse(__line, out var __n) ? __n : (int?)null;
                     }
@@ -817,7 +835,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
                     async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited()
                     {
-                        var __line = await {{binding.InputExpression}}.ReadLineAsync().ConfigureAwait(false);
+                        var __line = await __pietTextReader.ReadLineAsync().ConfigureAwait(false);
                         if (__line is null) return null;
                         return int.TryParse(__line, out var __n) ? __n : (int?)null;
                     }
@@ -827,28 +845,32 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __ch = {{binding.InputExpression}}.Read();
+                    var __ch = __pietTextReader.Read();
                     return new(__ch < 0 ? (int?)null : __ch);
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 int? __pietReadNumber()
                 {
+                    if (__pietPipeReader is null) return null;
                     while (true)
                     {
-                        var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                        var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
                         var __buffer = __result.Buffer;
                         if (__result.IsCanceled)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             return null;
                         }
                         if (__buffer.IsEmpty)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.End);
                             if (__result.IsCompleted)
                                 return null;
                             continue;
@@ -857,13 +879,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                         var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
                         if (__newline is null && !__result.IsCompleted)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             continue;
                         }
 
                         var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
                         var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
                         __text = __text.Trim();
                         return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
@@ -872,38 +894,43 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 int? __pietReadChar()
                 {
-                    var __result = {{binding.InputExpression}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                    if (__pietPipeReader is null) return null;
+                    var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
                     var __buffer = __result.Buffer;
                     if (__buffer.IsEmpty)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                        __pietPipeReader.AdvanceTo(__buffer.End);
                         return null;
                     }
 
                     var __first = __buffer.First.Span[0];
                     var __pos = __buffer.GetPosition(1);
-                    {{binding.InputExpression}}.AdvanceTo(__pos);
+                    __pietPipeReader.AdvanceTo(__pos);
                     return __first;
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
+                if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
+                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+        """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
                 {
+                    if (__pietPipeReader is null) return null;
                     while (true)
                     {
-                        var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                        var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
                         var __buffer = __result.Buffer;
                         if (__result.IsCanceled)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             return null;
                         }
                         if (__buffer.IsEmpty)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.End);
                             if (__result.IsCompleted)
                                 return null;
                             continue;
@@ -912,13 +939,13 @@ public partial class MethodGenerator : IIncrementalGenerator
                         var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
                         if (__newline is null && !__result.IsCompleted)
                         {
-                            {{binding.InputExpression}}.AdvanceTo(__buffer.Start, __buffer.End);
+                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
                             continue;
                         }
 
                         var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
                         var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        {{binding.InputExpression}}.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
+                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
                         __text = __text.Trim();
                         return int.TryParse(__text, out var __n) ? __n : (int?)null;
                     }
@@ -927,17 +954,18 @@ public partial class MethodGenerator : IIncrementalGenerator
                 if (mightUseInputChar) builder.AppendLine($$"""
                 async global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
                 {
-                    var __result = await {{binding.InputExpression}}.ReadAsync(__ct).ConfigureAwait(false);
+                    if (__pietPipeReader is null) return null;
+                    var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
                     var __buffer = __result.Buffer;
                     if (__buffer.IsEmpty)
                     {
-                        {{binding.InputExpression}}.AdvanceTo(__buffer.End);
+                        __pietPipeReader.AdvanceTo(__buffer.End);
                         return null;
                     }
 
                     var __first = __buffer.First.Span[0];
                     var __pos = __buffer.GetPosition(1);
-                    {{binding.InputExpression}}.AdvanceTo(__pos);
+                    __pietPipeReader.AdvanceTo(__pos);
                     return __first;
                 }
         """);
@@ -955,12 +983,18 @@ public partial class MethodGenerator : IIncrementalGenerator
                     break;
                 case { OutputKind: MethodOutputKind.TextWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    void __pietWriteByte(byte b) => {{binding.OutputExpression}}.Write((char)b);
+                    global::System.IO.TextWriter __pietTextWriter = ({{binding.OutputExpression}} ?? global::System.IO.TextWriter.Null);
+                    void __pietWriteByte(byte b) => __pietTextWriter.Write((char)b);
             """);
                     break;
                 case { OutputKind: MethodOutputKind.PipeWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    void __pietWriteByte(byte b) => global::System.Buffers.BuffersExtensions.Write({{binding.OutputExpression}}, stackalloc byte[] { b });
+                    global::System.IO.Pipelines.PipeWriter? __pietPipeWriter = {{binding.OutputExpression}};
+                    void __pietWriteByte(byte b)
+                    {
+                        if (__pietPipeWriter is { } __pietWriter)
+                            global::System.Buffers.BuffersExtensions.Write(__pietWriter, stackalloc byte[] { b });
+                    }
             """);
                     break;
             }
