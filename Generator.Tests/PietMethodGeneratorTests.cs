@@ -4253,8 +4253,12 @@ public partial class Sample
         var runResult = driver.GetRunResult();
         var diagnostics = runResult.Results
             .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        // Normalize line endings: the generator appends with
+        // AppendLine, so generated text is CRLF on Windows and LF
+        // elsewhere; fragment assertions should not care.
         var generated = string.Concat(
-            runResult.GeneratedTrees.Select(static t => t.ToString()));
+            runResult.GeneratedTrees.Select(static t => t.ToString()))
+            .Replace("\r\n", "\n");
         return (diagnostics, generated, outputCompilation);
     }
 
