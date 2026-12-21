@@ -335,6 +335,18 @@ public partial class MethodGenerator : IIncrementalGenerator
             );
         }
 
+        // After the PT0013 check, so a non-partial method keeps
+        // reporting PT0013 first even in a non-partial type.
+        if (FindUnsupportedContainingType(methodSymbol.ContainingType) is { } unsupportedContainingType)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.ContainingTypeMustBePartial,
+                methodSyntax.Identifier.GetLocation(),
+                unsupportedContainingType.ToDisplayString(),
+                methodSymbol.Name));
+            return (new EmittedMethod(string.Empty), GeneratorFeatures.None);
+        }
+
         var resolvedImageFileOrNull = TryResolveImagePath(
             imagePath, additionalImageFiles, out var duplicateImagePaths, out var dataUrlErrorDetail);
         if (dataUrlErrorDetail is not null)
@@ -1381,6 +1393,35 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
         chain.Reverse();
         return chain;
+    }
+
+    // The first containing type the generated partial declaration
+    // cannot merge with, or null when the whole chain can merge: a
+    // type with no partial declaration (the generated part would
+    // conflict with it, CS0260) or a file-local type (the
+    // generated part lives in a different file and declares a
+    // different type, CS8795/CS0759). Neither shape can be
+    // generated at all, so Emit reports PT0018 and emits nothing
+    // for the method instead of broken code with no Piet
+    // diagnostic.
+    static INamedTypeSymbol? FindUnsupportedContainingType(INamedTypeSymbol containingType)
+    {
+        foreach (var type in GetContainingTypeChain(containingType))
+        {
+            var declarations = type.DeclaringSyntaxReferences
+                .Select(static reference => reference.GetSyntax())
+                .OfType<TypeDeclarationSyntax>()
+                .ToList();
+            var isPartial = declarations.Any(static declaration =>
+                declaration.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.PartialKeyword)));
+            var isFileLocal = declarations.Any(static declaration =>
+                declaration.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.FileKeyword)));
+            if (!isPartial || isFileLocal)
+            {
+                return type;
+            }
+        }
+        return null;
     }
 
     // Writes the namespace and every containing type declaration,

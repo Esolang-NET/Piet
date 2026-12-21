@@ -169,9 +169,11 @@ The containing type may be generic and/or nested
 the generated partial declaration repeats the whole containing
 chain, including type parameter lists and interface variance.
 Generic methods themselves remain unsupported and report
-`PT0003`, whatever their type parameter constraints. A
-`file`-local containing type is not supported: the generated
-part lives in a different file and cannot merge with it.
+`PT0003`, whatever their type parameter constraints. Every
+containing type must be declared `partial` and must not be
+`file`-local (the generated part lives in a different file and
+cannot merge with a `file`-local type); otherwise the method
+reports `PT0018` and nothing is generated for it.
 
 ## Required I/O Diagnostics
 

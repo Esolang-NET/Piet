@@ -4611,6 +4611,114 @@ public partial class Sample
                 }
             }
             """, ["partial class Outer<T>\n", "partial struct Inner\n"]),
+            // Generic record class with a primary constructor; the
+            // generated part is the short "partial record" form and
+            // merges with "partial record class" too.
+            ("""
+            namespace Demo;
+
+            public partial record class Sample<T>(T Value)
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record Sample<T>\n"]),
+            // Generic readonly record struct.
+            ("""
+            namespace Demo;
+
+            public readonly partial record struct Sample<T>(T Value)
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["readonly partial record struct Sample<T>\n"]),
+            // Generic ref struct (not readonly).
+            ("""
+            namespace Demo;
+
+            public ref partial struct Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["ref partial struct Sample<T>\n"]),
+            // Contextual-keyword containing type name.
+            ("""
+            namespace Demo;
+
+            public partial class @file<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class @file<T>\n"]),
+            // Nested namespace declaration form.
+            ("""
+            namespace Demo
+            {
+                namespace Inner
+                {
+                    public partial class Sample<T>
+                    {
+                        [Esolang.Piet.GeneratePietMethod("program.png")]
+                        public static partial string Run();
+                    }
+                }
+            }
+            """, ["namespace Demo.Inner {", "partial class Sample<T>\n"]),
+            // Class nested in a generic interface. (A variant
+            // interface cannot contain type declarations at all,
+            // CS8427, so variance only applies to the innermost
+            // type, covered by the interface case below.)
+            ("""
+            namespace Demo;
+
+            public partial interface Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial interface Outer<T>\n", "partial class Inner\n"]),
+            // Same-named nested types under different outers, and
+            // same-named types differing only in arity, coexisting
+            // in one compilation.
+            ("""
+            namespace Demo;
+
+            public partial class Outer1
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+
+            public partial class Outer2<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+
+            public partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Outer1\n", "partial class Outer2<T>\n", "partial class Sample\n", "partial class Sample<T>\n"]),
         ];
         foreach (var (source, expected) in cases)
         {
@@ -4654,7 +4762,7 @@ public partial class Sample
             .Because(string.Join("\n", interfaceDiagnostics.Select(static d => d.ToString())));
         await Assert.That(interfaceGenerated).Contains("partial interface Sample<out T, in U>\n");
         await Assert.That(interfaceOutput.GetDiagnostics(CancellationToken)
-                .Where(static d => d.Id is "CS1067" or "CS0759" or "CS8795"))
+                .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id != "CS8701"))
             .IsEmpty()
             .Because(string.Join("\n", interfaceOutput.GetDiagnostics(CancellationToken)
                 .Select(static d => d.ToString())));
@@ -4731,6 +4839,182 @@ public partial class Sample
             .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
         await Assert.That(generated).Contains("unsafe partial class Sample<T>\n");
         await AssertNoErrors([], output, CancellationToken);
+
+        // The unsafe context may come from an outer type: the stub
+        // chain copies unsafe on the outer declaration.
+        const string unsafeOuterSource = """
+            namespace Demo;
+
+            public unsafe partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial void Run(int* value);
+                }
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            unsafeOuterSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("unsafe partial class Outer<T>\n");
+        await Assert.That(generated).Contains("partial class Inner\n");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // A generic method whose constraint references the outer
+        // type's type parameter: the stub must be inside the chain
+        // for the constraint to resolve.
+        const string outerConstraintSource = """
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial void Run<U>() where U : T;
+                }
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            outerConstraintSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("public static partial void Run<U>() where U : T");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // Missing image in a generic interface: the stub repeats
+        // the variance. Only CS8701 (the net48 DIM limitation) may
+        // appear besides PT0005.
+        const string interfaceStubSource = """
+            namespace Demo;
+
+            public partial interface Sample<out T, in U>
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public static partial string Run();
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            interfaceStubSource, CancellationToken);
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0005"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial interface Sample<out T, in U>\n");
+        await Assert.That(output.GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id != "CS8701"))
+            .IsEmpty()
+            .Because(string.Join("\n", output.GetDiagnostics(CancellationToken)
+                .Select(static d => d.ToString())));
+    }
+
+    // A containing type that is not partial, or is file-local,
+    // cannot be merged with at all: the generated part would
+    // conflict with it (CS0260) or declare a different type from
+    // the generated file (CS8795/CS0759). Such a method reports
+    // PT0018 and nothing is generated for it, instead of broken
+    // code with no Piet diagnostic.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_NonPartialOrFileContainingType_ReportsPT0018(CancellationToken CancellationToken)
+    {
+        string[] sources =
+        [
+            // Non-partial outer type.
+            """
+            namespace Demo;
+
+            public class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+            // Non-partial innermost containing type.
+            """
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+            // File-local generic containing type.
+            """
+            namespace Demo;
+
+            file partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """,
+            // File-local outer type with a nested partial type.
+            """
+            namespace Demo;
+
+            file partial class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+        ];
+        foreach (var source in sources)
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken, ProgramPngText());
+            await Assert.That(diagnostics.Select(static x => x.Id))
+                .IsEquivalentTo(["PT0018"])
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).DoesNotContain("partial string Run()");
+            // The only compiler errors left are CS8795 (the
+            // partial method has no implementation part) and, for
+            // a non-partial innermost type, CS0751 (a partial
+            // member must be declared within a partial type),
+            // which PT0018 explains; no CS0260/CS0759 from a
+            // mismatched generated declaration.
+            await Assert.That(output.GetDiagnostics(CancellationToken)
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id is not ("CS8795" or "CS0751")))
+                .IsEmpty()
+                .Because(string.Join("\n", output.GetDiagnostics(CancellationToken)
+                    .Select(static d => d.ToString())));
+        }
+
+        // A classic partial method (no accessibility modifier)
+        // needs no implementation part, so PT0018 is the only
+        // diagnostic of any kind.
+        const string classicSource = """
+            namespace Demo;
+
+            public class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    static partial void Run();
+                }
+            }
+            """;
+        var (classicDiagnostics, _, classicOutput) = RunCoverage(
+            classicSource, CancellationToken, ProgramPngText());
+        await Assert.That(classicDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0018"])
+            .Because(string.Join("\n", classicDiagnostics.Select(static d => d.ToString())));
+        await AssertNoErrors([], classicOutput, CancellationToken);
     }
 
     [Test]

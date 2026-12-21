@@ -195,4 +195,15 @@ public static class DiagnosticDescriptors
         category: Category,
         defaultSeverity: DiagnosticSeverity.Hidden,
         isEnabledByDefault: true);
+
+    /// <summary>
+    /// PT0018: Containing type must be partial.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ContainingTypeMustBePartial = new(
+        id: "PT0018",
+        title: "Containing type must be partial",
+        messageFormat: "The containing type '{0}' of the method '{1}' must be declared partial and must not be file-local for Piet code generation",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }
