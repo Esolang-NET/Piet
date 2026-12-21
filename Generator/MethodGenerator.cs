@@ -299,6 +299,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             : null;
 
         var partialTypeDeclaration = GetPartialTypeDeclaration(methodSymbol.ContainingType);
+        var declarationModifiers = FormatDeclarationModifiers(methodSymbol, methodSyntax, isAsync: false);
 
         if (source.Attributes[0].ConstructorArguments.FirstOrDefault().Value is not string imagePath || string.IsNullOrWhiteSpace(imagePath))
         {
@@ -308,6 +309,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol.Name));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 null,
@@ -327,6 +329,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol.Name));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 null,
@@ -356,6 +359,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 dataUrlErrorDetail));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 null,
@@ -375,6 +379,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 null,
@@ -481,6 +486,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol.Name));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -502,6 +508,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             context.ReportDiagnostic(Diagnostic.Create(descriptor, parameter.Locations[0], typeDisplayString));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -523,6 +530,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             context.ReportDiagnostic(Diagnostic.Create(descriptor, location, messageArgs));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -547,6 +555,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -565,6 +574,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -587,6 +597,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
                 partialTypeDeclaration,
                 resolvedImageFile,
@@ -634,9 +645,6 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
 
         var containingTypeName = methodSymbol.ContainingType.Name;
-        var staticModifier = methodSymbol.IsStatic ? " static" : string.Empty;
-        var asyncModifier = binding.IsAsync ? " async" : string.Empty;
-        var accessibility = GetAccessibility(methodSymbol.DeclaredAccessibility);
         var parameterList = string.Join(", ", methodSymbol.Parameters.Select(p =>
         {
             if (binding.IsAsyncEnumerable
@@ -664,9 +672,9 @@ public partial class MethodGenerator : IIncrementalGenerator
         {
             code.Append("    ").AppendLine(GeneratedCodeAttributeSource);
         }
-        var returnType = methodSymbol.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        code.Append("    ").Append(accessibility).Append(staticModifier).Append(asyncModifier).Append(" partial ").Append(returnType).Append(' ')
-            .Append(methodSymbol.Name).Append('(').Append(parameterList).AppendLine(")");
+        code.Append("    ").Append(FormatDeclarationModifiers(methodSymbol, methodSyntax, binding.IsAsync)).Append(' ')
+            .Append(FormatReturnType(methodSymbol)).Append(' ')
+            .Append(EscapeIdentifier(methodSymbol.Name)).Append('(').Append(parameterList).AppendLine(")");
 
         code.AppendLine("    {");
 
@@ -1497,6 +1505,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             RefKind.In => "in ",
             RefKind.Out => "out ",
             RefKind.Ref => "ref ",
+            RefKind.RefReadOnlyParameter => "ref readonly ",
             _ => string.Empty,
         };
 
@@ -1505,7 +1514,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             .WithMiscellaneousOptions(
                 SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
                 | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
-        return $"{paramsPrefix}{modifier}{typeName} {parameter.Name}";
+        return $"{paramsPrefix}{modifier}{typeName} {EscapeIdentifier(parameter.Name)}";
     }
 
     // The type parameter list of a generic method, e.g. "<T, U>".
@@ -1579,6 +1588,73 @@ public partial class MethodGenerator : IIncrementalGenerator
             ? string.Empty
             : $"where {typeParameter.ToDisplayString()} : {string.Join(", ", constraints)}";
     }
+
+    // The modifiers of the generated implementing declaration, e.g.
+    // "public static partial". Accessibility, static, unsafe, and
+    // readonly must match the defining declaration exactly
+    // (CS8799/CS0764/CS8663), so accessibility is omitted when the
+    // defining declaration omits it (the symbol alone cannot tell
+    // an omitted modifier from an explicit private), and unsafe /
+    // readonly are read from the defining syntax. async belongs
+    // only to the implementing declaration of an async method.
+    static string FormatDeclarationModifiers(
+        IMethodSymbol methodSymbol, MethodDeclarationSyntax methodSyntax, bool isAsync)
+    {
+        var modifiers = new List<string>();
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.Kind() is
+                SyntaxKind.PublicKeyword or SyntaxKind.ProtectedKeyword
+                or SyntaxKind.InternalKeyword or SyntaxKind.PrivateKeyword))
+        {
+            modifiers.Add(GetAccessibility(methodSymbol.DeclaredAccessibility));
+        }
+        if (methodSymbol.IsStatic)
+        {
+            modifiers.Add("static");
+        }
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.UnsafeKeyword)))
+        {
+            modifiers.Add("unsafe");
+        }
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.ReadOnlyKeyword)))
+        {
+            modifiers.Add("readonly");
+        }
+        if (isAsync)
+        {
+            modifiers.Add("async");
+        }
+        modifiers.Add("partial");
+        return string.Join(" ", modifiers);
+    }
+
+    // The return type of the generated implementing declaration,
+    // including a ref / ref readonly prefix (CS8818 when it differs
+    // from the defining declaration) and nullable annotations (a
+    // dropped ? on a string? / T? return warns CS8826 under the
+    // generated file's #nullable enable).
+    static string FormatReturnType(IMethodSymbol methodSymbol)
+    {
+        var refModifier = methodSymbol.RefKind switch
+        {
+            RefKind.Ref => "ref ",
+            RefKind.RefReadOnly => "ref readonly ",
+            _ => string.Empty,
+        };
+        return refModifier + methodSymbol.ReturnType.ToDisplayString(
+            SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
+                SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
+                | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+    }
+
+    // A method or parameter name with verbatim escaping when it is
+    // a keyword (@class) or a contextual keyword (@record); the
+    // symbol name alone would emit the bare keyword and break the
+    // generated declaration's syntax.
+    static string EscapeIdentifier(string name)
+        => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None
+            || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None
+            ? "@" + name
+            : name;
 
     // Default means the latest supported version; Latest, Preview and
     // LatestMajor all sort above every numbered version.
@@ -2014,6 +2090,7 @@ public partial class MethodGenerator : IIncrementalGenerator
 
     static (EmittedMethod, GeneratorFeatures) EmitErrorMethod(
         IMethodSymbol methodSymbol,
+        string declarationModifiers,
         string? ns,
         string partialTypeDeclaration,
         AdditionalImageFile? additionalImageFile,
@@ -2035,8 +2112,6 @@ public partial class MethodGenerator : IIncrementalGenerator
           .Append(methodSymbol.ContainingType.Name).AppendLine();
         sb.AppendLine("{");
 
-        var accessibility = GetAccessibility(methodSymbol.DeclaredAccessibility);
-        var returnType = methodSymbol.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var parameters = string.Join(", ", methodSymbol.Parameters.Select(FormatParameter));
 
         if (additionalImageFile is not null || codelSize is not null || program is not null)
@@ -2049,9 +2124,8 @@ public partial class MethodGenerator : IIncrementalGenerator
         {
             sb.Append("    ").AppendLine(GeneratedCodeAttributeSource);
         }
-        var staticModifier = methodSymbol.IsStatic ? " static" : string.Empty;
-        sb.Append("    ").Append(accessibility).Append(staticModifier).Append(" partial ").Append(returnType)
-          .Append(' ').Append(methodSymbol.Name).Append(FormatTypeParameterList(methodSymbol))
+        sb.Append("    ").Append(declarationModifiers).Append(' ').Append(FormatReturnType(methodSymbol))
+          .Append(' ').Append(EscapeIdentifier(methodSymbol.Name)).Append(FormatTypeParameterList(methodSymbol))
           .Append('(').Append(parameters).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
         sb.AppendLine("    {");
         sb.AppendLine($"        throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
