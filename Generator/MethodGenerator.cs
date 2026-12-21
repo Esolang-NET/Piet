@@ -1508,6 +1508,78 @@ public partial class MethodGenerator : IIncrementalGenerator
         return $"{paramsPrefix}{modifier}{typeName} {parameter.Name}";
     }
 
+    // The type parameter list of a generic method, e.g. "<T, U>".
+    // Generic methods are rejected with PT0003, but the error stub
+    // is still the implementing declaration of the user's partial
+    // method, so it must repeat the type parameters (and, below,
+    // their constraints) or the stub does not match the defining
+    // declaration at all (CS0759/CS8795, or CS0761 when only the
+    // constraints are missing) and buries the PT0003 diagnostic
+    // under spurious compiler errors. ToDisplayString keeps the
+    // verbatim escaping of keyword-named parameters such as @class.
+    static string FormatTypeParameterList(IMethodSymbol methodSymbol)
+        => methodSymbol.TypeParameters.IsEmpty
+            ? string.Empty
+            : $"<{string.Join(", ", methodSymbol.TypeParameters.Select(static typeParameter => typeParameter.ToDisplayString()))}>";
+
+    // The constraint clauses of a generic method, e.g.
+    // " where T : class, new() where U : struct", with a leading
+    // space, or empty when no type parameter carries a constraint.
+    static string FormatConstraintClauses(IMethodSymbol methodSymbol)
+    {
+        var joined = string.Join(" ", methodSymbol.TypeParameters
+            .Select(FormatConstraintClause)
+            .Where(static clause => clause.Length > 0));
+        return joined.Length == 0 ? string.Empty : " " + joined;
+    }
+
+    // One type parameter's constraint clause, reconstructed from the
+    // symbol in canonical order: the primary constraint (class /
+    // struct / unmanaged / notnull; unmanaged also sets the value
+    // type flag, so it is checked first), then the constraint types
+    // fully qualified with their nullable annotations (class? and
+    // Base? must keep the annotation or the implementing
+    // declaration warns CS8667), then new(), and allows ref struct
+    // last, as the language requires (CS9242).
+    static string FormatConstraintClause(ITypeParameterSymbol typeParameter)
+    {
+        var constraints = new List<string>();
+        if (typeParameter.HasReferenceTypeConstraint)
+        {
+            constraints.Add(typeParameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated
+                ? "class?"
+                : "class");
+        }
+        else if (typeParameter.HasUnmanagedTypeConstraint)
+        {
+            constraints.Add("unmanaged");
+        }
+        else if (typeParameter.HasValueTypeConstraint)
+        {
+            constraints.Add("struct");
+        }
+        else if (typeParameter.HasNotNullConstraint)
+        {
+            constraints.Add("notnull");
+        }
+        constraints.AddRange(typeParameter.ConstraintTypes.Select(static constraintType =>
+            constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                .WithMiscellaneousOptions(
+                    SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
+                    | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier))));
+        if (typeParameter.HasConstructorConstraint)
+        {
+            constraints.Add("new()");
+        }
+        if (typeParameter.AllowsRefLikeType)
+        {
+            constraints.Add("allows ref struct");
+        }
+        return constraints.Count == 0
+            ? string.Empty
+            : $"where {typeParameter.ToDisplayString()} : {string.Join(", ", constraints)}";
+    }
+
     // Default means the latest supported version; Latest, Preview and
     // LatestMajor all sort above every numbered version.
     static bool IsLanguageVersionAtLeastCSharp9(LanguageVersion languageVersion)
@@ -1977,8 +2049,10 @@ public partial class MethodGenerator : IIncrementalGenerator
         {
             sb.Append("    ").AppendLine(GeneratedCodeAttributeSource);
         }
-        sb.Append("    ").Append(accessibility).Append(" partial ").Append(returnType)
-          .Append(' ').Append(methodSymbol.Name).Append('(').Append(parameters).AppendLine(")");
+        var staticModifier = methodSymbol.IsStatic ? " static" : string.Empty;
+        sb.Append("    ").Append(accessibility).Append(staticModifier).Append(" partial ").Append(returnType)
+          .Append(' ').Append(methodSymbol.Name).Append(FormatTypeParameterList(methodSymbol))
+          .Append('(').Append(parameters).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
         sb.AppendLine("    {");
         sb.AppendLine($"        throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
         sb.AppendLine("    }");
