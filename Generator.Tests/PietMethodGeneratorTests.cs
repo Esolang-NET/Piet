@@ -381,6 +381,7 @@ public class MethodGeneratorTests
             "generator-tests",
             references: referenceList,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                allowUnsafe: true,
                 specificDiagnosticOptions: [
                     new KeyValuePair<string, ReportDiagnostic>("CS1701", ReportDiagnostic.Suppress)
                 ]
@@ -2096,6 +2097,212 @@ public class MethodGeneratorTests
         await Assert.That(generatorDiagnostics)
             .Contains(static x => x.Id == "PT0003")
             .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+    }
+
+    // Generic methods are rejected with PT0003, but the generated
+    // error stub is the implementing declaration of the partial
+    // method, so it must repeat the type parameters and their
+    // constraints exactly: omitting the type parameter list gives
+    // CS0759/CS8795, omitting only the constraints gives CS0761,
+    // and dropping a nullable annotation (class? / Base?) warns
+    // CS8667. Every constraint shape must leave PT0003 as the only
+    // diagnostic.
+    [Test]
+    [Arguments("public partial void Run<T>();", "public partial void Run<T>()")]
+    [Arguments("public partial void Run<T>() where T : class;", "public partial void Run<T>() where T : class")]
+    [Arguments("public partial void Run<T>() where T : class?;", "public partial void Run<T>() where T : class?")]
+    [Arguments("public partial void Run<T>() where T : struct;", "public partial void Run<T>() where T : struct")]
+    [Arguments("public partial void Run<T>() where T : notnull;", "public partial void Run<T>() where T : notnull")]
+    [Arguments("public partial void Run<T>() where T : unmanaged;", "public partial void Run<T>() where T : unmanaged")]
+    [Arguments("public partial void Run<T>() where T : new();", "public partial void Run<T>() where T : new()")]
+    [Arguments("public partial void Run<T>() where T : Base;", "public partial void Run<T>() where T : global::Demo.Base")]
+    [Arguments("public partial void Run<T>() where T : Base?;", "public partial void Run<T>() where T : global::Demo.Base?")]
+    [Arguments("public partial void Run<T>() where T : IFoo;", "public partial void Run<T>() where T : global::Demo.IFoo")]
+    [Arguments("public partial void Run<T>() where T : class, IFoo, new();", "public partial void Run<T>() where T : class, global::Demo.IFoo, new()")]
+    [Arguments("public partial void Run<T>() where T : struct, IFoo;", "public partial void Run<T>() where T : struct, global::Demo.IFoo")]
+    [Arguments("public partial void Run<T>() where T : unmanaged, IFoo;", "public partial void Run<T>() where T : unmanaged, global::Demo.IFoo")]
+    [Arguments("public partial void Run<T, U>() where T : class where U : struct;", "public partial void Run<T, U>() where T : class where U : struct")]
+    [Arguments("public partial void Run<T, U>() where U : class;", "public partial void Run<T, U>() where U : class")]
+    [Arguments("public partial void Run<T, U>() where T : U where U : class;", "public partial void Run<T, U>() where T : U where U : class")]
+    [Arguments("public partial void Run<T>() where T : System.IEquatable<T>;", "public partial void Run<T>() where T : global::System.IEquatable<T>")]
+    [Arguments("public partial void Run<T>() where T : System.Collections.Generic.List<string?>?;", "public partial void Run<T>() where T : global::System.Collections.Generic.List<string?>?")]
+#if NET
+    // allows ref struct needs a runtime with by-ref-like generics;
+    // on net48 the defining declaration itself is CS9240.
+    [Arguments("public partial void Run<T>() where T : allows ref struct;", "public partial void Run<T>() where T : allows ref struct")]
+    [Arguments("public partial void Run<T>() where T : IFoo, new(), allows ref struct;", "public partial void Run<T>() where T : global::Demo.IFoo, new(), allows ref struct")]
+#endif
+    [Arguments("public static partial void Run<T>() where T : class;", "public static partial void Run<T>() where T : class")]
+    [Arguments("public partial void Run<@class>() where @class : class;", "public partial void Run<@class>() where @class : class")]
+    [Arguments("public partial void Run<T>() where T : IFoo?;", "public partial void Run<T>() where T : global::Demo.IFoo?")]
+    [Arguments("public partial void Run<T>() where T : Base, IFoo, new();", "public partial void Run<T>() where T : global::Demo.Base, global::Demo.IFoo, new()")]
+    [Arguments("public partial void Run<T>() where T : notnull, IFoo, new();", "public partial void Run<T>() where T : notnull, global::Demo.IFoo, new()")]
+    [Arguments("public partial void Run<T, U>() where T : U? where U : class;", "public partial void Run<T, U>() where T : U? where U : class")]
+    [Arguments("public partial void Run<T, @class>() where T : @class where @class : class;", "public partial void Run<T, @class>() where T : @class where @class : class")]
+    [Arguments("public unsafe partial void Run<T>() where T : class;", "public unsafe partial void Run<T>() where T : class")]
+    [Arguments("public partial void @class<T>() where T : class;", "public partial void @class<T>() where T : class")]
+    [Arguments("public partial void record<T>() where T : class;", "public partial void @record<T>() where T : class")]
+    [Arguments("public partial void Run<T>(int @class) where T : class;", "public partial void Run<T>(int @class) where T : class")]
+    [Arguments("public partial T? Run<T>(T? value) where T : class;", "public partial T? Run<T>(T? value) where T : class")]
+    [Arguments("public partial ref int Run<T>() where T : class;", "public partial ref int Run<T>() where T : class")]
+    [Arguments("public partial ref readonly int Run<T>() where T : class;", "public partial ref readonly int Run<T>() where T : class")]
+    [Arguments("public partial void Run<T>(ref readonly int value) where T : class;", "public partial void Run<T>(ref readonly int value) where T : class")]
+    public async Task Generator_WithGenericMethod_ErrorStubRepeatsTypeParametersAndConstraints(
+        string declaration, string expectedStub, CancellationToken CancellationToken)
+    {
+        var source = $$"""
+            #nullable enable
+            namespace Demo;
+
+            public class Base { }
+            public interface IFoo { }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                {{declaration}}
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            LanguageVersion.CSharp13,
+            CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains(expectedStub);
+    }
+
+    // The same stub matching applies on error paths that run before
+    // the generic-method check: a missing image reports PT0005, and
+    // the stub must still implement the generic partial method.
+    [Test]
+    public async Task Generator_WithGenericMethodAndMissingImage_ErrorStubRepeatsConstraints(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public partial void Run<T>() where T : class;
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            CancellationToken: CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics)
+            .Contains(static x => x.Id == "PT0005")
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains("public partial void Run<T>() where T : class");
+    }
+
+    // readonly on a struct method and an omitted accessibility
+    // modifier must also match between the defining declaration
+    // and the generated stub (CS8663 / CS8799); neither shape fits
+    // the table above, which declares methods in a public class.
+    [Test]
+    [Arguments(
+        "public partial struct Sample { [Esolang.Piet.GeneratePietMethod(\"program.png\")] public readonly partial void Run<T>() where T : class; }",
+        "public readonly partial void Run<T>() where T : class")]
+    [Arguments(
+        "public partial class Sample { [Esolang.Piet.GeneratePietMethod(\"program.png\")] partial void Run<T>() where T : class; }",
+        "    partial void Run<T>() where T : class")]
+    public async Task Generator_WithGenericMethod_ModifierShapes_ErrorStubMatches(
+        string typeDeclaration, string expectedStub, CancellationToken CancellationToken)
+    {
+        var source = $$"""
+            namespace Demo;
+
+            {{typeDeclaration}}
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            LanguageVersion.CSharp13,
+            CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains(expectedStub);
+        await Assert.That(generatedText).DoesNotContain("private partial void Run");
+    }
+
+    // The same modifier matching applies to the generated
+    // implementation on the success path: unsafe, readonly (in a
+    // struct), and omitted accessibility.
+    [Test]
+    public async Task Generator_ModifierShapes_GeneratedImplementationMatches(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public unsafe partial void RunUnsafe();
+
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                partial void RunClassic();
+            }
+
+            public partial struct StructSample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public readonly partial void RunReadonly();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            CancellationToken: CancellationToken);
+        var generatedText = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("public unsafe partial void RunUnsafe()");
+        await Assert.That(generatedText).Contains("    partial void RunClassic()");
+        await Assert.That(generatedText).Contains("public readonly partial void RunReadonly()");
+        await Assert.That(generatedText).DoesNotContain("private partial void RunClassic");
     }
 
     [Test]
