@@ -57,3 +57,11 @@ PT0017  | Piet     | Hidden   | Output interface provided but not required.
 Rule ID | New Category | New Severity | Old Category | Old Severity | Notes
 --------|--------------|--------------|--------------|--------------|-------
 PT0009  | Piet         | Warning      | Piet         | Error        | Duplicate image path mapping.
+
+## Release 4.1.1.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|---------
+PT0018 | Piet | Error | Containing type must be partial.

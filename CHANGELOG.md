@@ -6,11 +6,21 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-21
+
+### Changed
+
+- Version set to `4.1.1`, aligned with the shared Abstractions 4.1.1 release. Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `4.1.1`, which fixes `MethodSignatureBinder` logger auto-detection binding names that are out of scope or shadowed in the generated method body.
+
 ### Fixed
 
 - `dotnet-piet` / `dotnet-piet-mcp`: the portable `any` tool packages now ship symbol packages (`.snupkg`) again, so their PDBs are registered on NuGet.org's symbol server like the other Esolang-NET languages. Both tool projects carried an unconditional `<IncludeSymbols>false</IncludeSymbols>` (added 2026-12-03 together with the native SkiaSharp PDB exclusion), which suppressed symbols for every pack shape. It is now the same conditional override the Funge CLI uses: symbols are disabled only for the RID-less pointer pack, which has no implementation files and would fail packing a snupkg with `NU5017`, while RID-specific and `any` packs keep theirs. Verified by packing both tools with `-r any`: each `.snupkg` contains only the managed `Esolang.Piet.Interpreter.Step` / `Esolang.Piet.Parser` / `Esolang.Piet.Processor` PDBs under `tools/net11.0/any/` — no native `libSkiaSharp.pdb` (the existing `ExcludeNativePdbsFromToolPackage` target still keeps it out of the tool packages) — and the no-RID pointer packs still produce only the pointer `.nupkg`. The release workflow already stages the `any` packages without `--no-symbols` (only the RID-specific AOT packages get it), so the snupkgs are picked up automatically from the next release; no workflow change was needed, and the published 4.1.0 packages are unaffected.
 
 - `Esolang.Piet.Generator`: a `GeneratePietMethod` method in a generic or nested containing type now generates a matching implementation, aligning Piet with the Brainfuck, Funge, and Whitespace generators. The generated partial declaration previously repeated only the innermost type name, dropping its type parameter list and every outer type, so it declared a different type and the compilation failed with `CS8795`/`CS0759` and no Piet diagnostic. The whole containing chain is now repeated (type parameter lists with interface variance and verbatim escaping for keyword type/type-parameter/namespace names; constraints and base lists are not repeated, as a partial type carries them on one part only), on the error-stub paths as well as the success path, so a generic method (`PT0003`, still unsupported) or a missing image (`PT0005`) inside a generic or nested type also reports only the Piet diagnostic. The error stub additionally copies `unsafe` from an unsafe containing type, so a stub signature naming a pointer type no longer fails with `CS0214`; the success path deliberately does not copy it, as an async/iterator body inside an unsafe type would fail with `CS4004`/`CS1629`. A containing type that is not declared `partial`, or is `file`-local, cannot be merged with at all (the generated part would conflict with it, `CS0260`, or declare a different type from the generated file, `CS8795`/`CS0759`); such a method now reports the new `PT0018` error and nothing is generated for it, instead of broken code with no Piet diagnostic.
+
+- Documentation: the Generator README logger auto-detection order now matches the implementation (method parameter, then containing-type field, then primary constructor parameter for instance methods); it previously listed the primary constructor parameter before fields.
+
+- CI: the coverage job now adds the GitHub Packages NuGet source like the other jobs, so it can restore a just-released Abstractions version before NuGet.org promotion.
 
 ## [4.1.0] - 2026-12-21
 
@@ -275,7 +285,8 @@ CancellationToken)` signature change from `4.0.0-alpha.2`.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/Esolang-NET/Piet/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Esolang-NET/Piet/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/Esolang-NET/Piet/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/Esolang-NET/Piet/compare/v3.2.2...v4.0.0

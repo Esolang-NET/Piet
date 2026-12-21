@@ -8,8 +8,8 @@ Piet source generator for .NET.
 dotnet add package Esolang.Piet.Generator
 ```
 
-This installs the latest stable release (4.1.0); no
-`--prerelease` flag is needed. This document describes 4.1.0;
+This installs the latest stable release (4.1.1); no
+`--prerelease` flag is needed. This document describes 4.1.1;
 the generated-runtime scope notes below are new in 4.0.0 and do
 not apply to 3.2.2 or earlier.
 
@@ -455,8 +455,8 @@ partial class PietSample
 The generator automatically detects and injects logging support if an `ILogger` or `ILogger<T>` is available. It searches in the following order:
 
 1. **Method Parameters**: If a parameter of type `ILogger` or `ILogger<T>` is declared, it is used directly.
-2. **Primary Constructor Parameters**: If a primary constructor parameter of type `ILogger` or `ILogger<T>` is present in the class, it is used.
-3. **Class Fields**: If no parameter or constructor argument is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
+2. **Class Fields**: If no method parameter is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
+3. **Primary Constructor Parameters**: If no field is found, a primary constructor parameter of type `ILogger` or `ILogger<T>` is used, for instance methods only. A regular constructor parameter is not detected (it is out of scope in the method body); assign it to a field instead.
 
 When a logger is detected, the generated Piet code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged; the generated Piet++ runtime accepts and ignores the logger).
 
