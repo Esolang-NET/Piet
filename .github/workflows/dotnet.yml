@@ -285,6 +285,20 @@ jobs:
             10.0.x
             11.0.x
 
+      - name: Add GitHub Packages NuGet source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+              --name github \
+              --username "${{ github.actor }}" \
+              --password "$GITHUB_TOKEN" \
+              --store-password-in-clear-text
+          fi
+
       # Coverage is measured in Debug (implicit configuration) on
       # net11.0 and merged as a union over all test projects, because
       # no single test project covers every product assembly.

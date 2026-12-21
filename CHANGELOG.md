@@ -20,6 +20,8 @@ The format is based on Keep a Changelog.
 
 - Documentation: the Generator README logger auto-detection order now matches the implementation (method parameter, then containing-type field, then primary constructor parameter for instance methods); it previously listed the primary constructor parameter before fields.
 
+- CI: the coverage job now adds the GitHub Packages NuGet source like the other jobs, so it can restore a just-released Abstractions version before NuGet.org promotion.
+
 ## [4.1.0] - 2026-12-21
 
 ### Changed
