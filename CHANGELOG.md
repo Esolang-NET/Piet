@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `dotnet-piet` / `dotnet-piet-mcp`: the portable `any` tool packages now ship symbol packages (`.snupkg`) again, so their PDBs are registered on NuGet.org's symbol server like the other Esolang-NET languages. Both tool projects carried an unconditional `<IncludeSymbols>false</IncludeSymbols>` (added 2026-12-03 together with the native SkiaSharp PDB exclusion), which suppressed symbols for every pack shape. It is now the same conditional override the Funge CLI uses: symbols are disabled only for the RID-less pointer pack, which has no implementation files and would fail packing a snupkg with `NU5017`, while RID-specific and `any` packs keep theirs. Verified by packing both tools with `-r any`: each `.snupkg` contains only the managed `Esolang.Piet.Interpreter.Step` / `Esolang.Piet.Parser` / `Esolang.Piet.Processor` PDBs under `tools/net11.0/any/` — no native `libSkiaSharp.pdb` (the existing `ExcludeNativePdbsFromToolPackage` target still keeps it out of the tool packages) — and the no-RID pointer packs still produce only the pointer `.nupkg`. The release workflow already stages the `any` packages without `--no-symbols` (only the RID-specific AOT packages get it), so the snupkgs are picked up automatically from the next release; no workflow change was needed, and the published 4.1.0 packages are unaffected.
+
 ## [4.1.0] - 2026-12-21
 
 ### Changed
