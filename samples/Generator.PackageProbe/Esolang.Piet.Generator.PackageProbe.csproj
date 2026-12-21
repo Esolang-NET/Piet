@@ -6,11 +6,17 @@
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);..\..\artifacts\local-packages</RestoreAdditionalProjectSources>
+    <!-- This probe verifies the locally packed Generator nupkg: pack the
+         Generator into ..\..\artifacts\local-packages first, then build.
+         The local source is only added when that folder exists, so a fresh
+         clone does not fail restore with NU1301; without the folder,
+         restore may silently use the published package from nuget.org
+         instead of the local pack. -->
+    <RestoreAdditionalProjectSources Condition="Exists('..\..\artifacts\local-packages')">$(RestoreAdditionalProjectSources);..\..\artifacts\local-packages</RestoreAdditionalProjectSources>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Esolang.Piet.Generator" Version="1.0.0" PrivateAssets="all" />
+    <PackageReference Include="Esolang.Piet.Generator" Version="4.0.1" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `samples/Generator.PackageProbe`: the local package source (`artifacts/local-packages`) is now only added to restore when the folder exists, so building the probe in a fresh clone no longer fails with `NU1301` (local source does not exist). Pack the Generator into that folder first to verify the local nupkg; without it, restore uses the published package from nuget.org. The probe's `Esolang.Piet.Generator` reference was also updated from the stale `1.0.0` to the current `4.0.1`, so a locally packed current build is actually the version restore selects, and the probe itself was repaired to build and run against the current Generator: its `hello-world.png` was a 1x1 placeholder that fails with `PT0006`, replaced with the real hello-world image from `samples/Generator.UseConsole`, and the generated method now returns `string` (a `void` method over an output program throws `PT0007` at run time).
+
 ## [4.0.1] - 2026-12-18
 
 ### Added

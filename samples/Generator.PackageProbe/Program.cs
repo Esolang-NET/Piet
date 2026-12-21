@@ -1,7 +1,7 @@
 using Esolang.Piet;
 
 Console.WriteLine("Package probe start");
-PietProbe.Run();
+Console.Write(PietProbe.Run());
 
 partial class PietProbe
 {
@@ -9,5 +9,5 @@ partial class PietProbe
     /// Executes the hello-world sample to verify package generator wiring.
     /// </summary>
     [GeneratePietMethod("hello-world.png")]
-    public static partial void Run();
+    public static partial string Run();
 }
