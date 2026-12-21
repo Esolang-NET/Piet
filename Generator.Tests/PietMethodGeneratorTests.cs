@@ -4507,9 +4507,22 @@ public partial class Sample
                 }
             }
             """, ["partial class Outer\n", "partial class Middle<T>\n", "partial class Inner\n"]),
+            // Generic record struct without a primary constructor.
+            ("""
+            namespace Demo;
+
+            public partial record struct Sample<T> where T : struct
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record struct Sample<T>\n"]),
+#if NET
             // Generic record struct with a primary constructor: the
             // generated part repeats neither the parameter list nor
-            // the constraint.
+            // the constraint. NET only: a primary-constructor
+            // record needs IsExternalInit, which the net472
+            // reference assemblies lack (CS0518).
             ("""
             namespace Demo;
 
@@ -4519,6 +4532,7 @@ public partial class Sample
                 public static partial string Run();
             }
             """, ["partial record struct Sample<T>\n"]),
+#endif
             // Generic readonly ref struct.
             ("""
             namespace Demo;
@@ -4615,9 +4629,21 @@ public partial class Sample
                 }
             }
             """, ["partial class Outer<T>\n", "partial struct Inner\n"]),
-            // Generic record class with a primary constructor; the
-            // generated part is the short "partial record" form and
-            // merges with "partial record class" too.
+            // Generic record class without a primary constructor;
+            // the generated part is the short "partial record" form
+            // and merges with "partial record class" too.
+            ("""
+            namespace Demo;
+
+            public partial record class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record Sample<T>\n"]),
+#if NET
+            // Generic record class with a primary constructor
+            // (NET only, IsExternalInit as above).
             ("""
             namespace Demo;
 
@@ -4637,6 +4663,7 @@ public partial class Sample
                 public static partial string Run();
             }
             """, ["readonly partial record struct Sample<T>\n"]),
+#endif
             // Generic ref struct (not readonly).
             ("""
             namespace Demo;
