@@ -16,8 +16,8 @@ Or run it without installing, via `dnx`:
 dnx dotnet-piet-mcp --yes
 ```
 
-These commands install or run the latest stable release (4.0.1); no
-`--prerelease` flag is needed. This document describes 4.0.1;
+These commands install or run the latest stable release (4.1.0); no
+`--prerelease` flag is needed. This document describes 4.1.0;
 `piet_step`, `piet_parse`, and state tokens are new in 4.0.0
 and are not available in 3.2.2 or earlier (which only had
 `piet_run`).
