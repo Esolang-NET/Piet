@@ -7,7 +7,6 @@
     <PublishRelease>true</PublishRelease>
     <IsPublishable>true</IsPublishable>
     <PackAsTool>true</PackAsTool>
-    <IncludeSymbols>false</IncludeSymbols>
     <ToolCommandName>dotnet-piet</ToolCommandName>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Description>Command-line interpreter for Piet programs.</Description>
@@ -49,6 +48,13 @@
     <PublishAot Condition="'$(RuntimeIdentifier)' != 'any'">true</PublishAot>
     <CreateRidSpecificToolPackages Condition="'$(CreateRidSpecificToolPackages)' == '' and '$(RuntimeIdentifier)' == ''">false</CreateRidSpecificToolPackages>
     <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64;any</ToolPackageRuntimeIdentifiers>
+    <!-- The RID-less pointer package has no implementation files, so
+         it has no symbols either; packing a snupkg for it fails with
+         NU5017. RID-specific and 'any' packs keep their symbols.
+         (Declared after ToolPackageRuntimeIdentifiers: MSBuild
+         evaluates properties in order, so the condition below can
+         only see it once it has been set.) -->
+    <IncludeSymbols Condition="'$(RuntimeIdentifier)' == '' and '$(ToolPackageRuntimeIdentifiers)' != ''">false</IncludeSymbols>
   </PropertyGroup>
 
   <ItemGroup>
