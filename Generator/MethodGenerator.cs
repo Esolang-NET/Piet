@@ -294,11 +294,7 @@ public partial class MethodGenerator : IIncrementalGenerator
                 currentLanguageVersion.ToString()));
         }
 
-        var ns = methodSymbol.ContainingNamespace?.IsGlobalNamespace == false
-            ? methodSymbol.ContainingNamespace.ToDisplayString()
-            : null;
-
-        var partialTypeDeclaration = GetPartialTypeDeclaration(methodSymbol.ContainingType);
+        var ns = FormatNamespace(methodSymbol.ContainingNamespace);
         var declarationModifiers = FormatDeclarationModifiers(methodSymbol, methodSyntax, isAsync: false);
 
         if (source.Attributes[0].ConstructorArguments.FirstOrDefault().Value is not string imagePath || string.IsNullOrWhiteSpace(imagePath))
@@ -311,7 +307,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -331,7 +326,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -361,7 +355,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -381,7 +374,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -488,7 +480,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -510,7 +501,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -532,7 +522,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -557,7 +546,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -576,7 +564,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -599,7 +586,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol,
                 declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -644,7 +630,6 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSyntax.Identifier.GetLocation()));
         }
 
-        var containingTypeName = methodSymbol.ContainingType.Name;
         var parameterList = string.Join(", ", methodSymbol.Parameters.Select(p =>
         {
             if (binding.IsAsyncEnumerable
@@ -657,26 +642,19 @@ public partial class MethodGenerator : IIncrementalGenerator
         }));
 
         var code = new StringBuilder();
-        if (ns is not null)
-        {
-            code.Append("namespace ").Append(ns).AppendLine(" {");
-            code.AppendLine();
-        }
-
-        code.Append(partialTypeDeclaration).Append(' ').Append(containingTypeName).AppendLine();
-        code.AppendLine("{");
+        var indent = AppendContainingTypeOpening(code, ns, methodSymbol.ContainingType);
         // 使用データを表す属性
-        code.Append("    ");
+        code.Append(indent);
         AddGeneratedPietInfo(resolvedImageFile, codelSize, program, projectDirectory, code);
         if (!HasGeneratedCodeAttribute(methodSymbol))
         {
-            code.Append("    ").AppendLine(GeneratedCodeAttributeSource);
+            code.Append(indent).AppendLine(GeneratedCodeAttributeSource);
         }
-        code.Append("    ").Append(FormatDeclarationModifiers(methodSymbol, methodSyntax, binding.IsAsync)).Append(' ')
+        code.Append(indent).Append(FormatDeclarationModifiers(methodSymbol, methodSyntax, binding.IsAsync)).Append(' ')
             .Append(FormatReturnType(methodSymbol)).Append(' ')
             .Append(EscapeIdentifier(methodSymbol.Name)).Append('(').Append(parameterList).AppendLine(")");
 
-        code.AppendLine("    {");
+        code.Append(indent).AppendLine("{");
 
         EmitBody(
             code,
@@ -692,12 +670,8 @@ public partial class MethodGenerator : IIncrementalGenerator
             language
         );
 
-        code.AppendLine("    }");
-        code.AppendLine("}");
-        if (ns is not null)
-        {
-            code.AppendLine("}");
-        }
+        code.Append(indent).AppendLine("}");
+        AppendContainingTypeClosing(code, ns, methodSymbol.ContainingType);
 
         var generatorFeatures = GetGeneratorFeatures(binding, language);
         if (binding.LoggerExpression is not null)
@@ -1378,16 +1352,103 @@ public partial class MethodGenerator : IIncrementalGenerator
         return Uri.UnescapeDataString(baseUri.MakeRelativeUri(fullUri).ToString());
     }
 
-    // The partial declaration of the containing type, e.g.
-    // "readonly ref partial struct". Accessibility, abstract, static,
-    // and sealed are deliberately not copied: a partial declaration
-    // that omits them merges with the user's declaration, which
-    // carries the real modifiers. readonly, ref, and record are
-    // copied because they are part of the type kind and must agree
-    // across partial parts, or the generated part does not merge
-    // (matching the Brainfuck generator's
-    // Utils.ToTypeDeclarationBeforeOpeningBrace).
-    static string GetPartialTypeDeclaration(INamedTypeSymbol containingType)
+    // The namespace declaration name with verbatim escaping per
+    // segment (namespace Demo.@class), or null for the global
+    // namespace. ToDisplayString would drop the @ and emit a bare
+    // keyword.
+    static string? FormatNamespace(INamespaceSymbol containingNamespace)
+    {
+        if (containingNamespace.IsGlobalNamespace)
+        {
+            return null;
+        }
+        var segments = new List<string>();
+        for (var current = containingNamespace; !current.IsGlobalNamespace; current = current.ContainingNamespace)
+        {
+            segments.Add(EscapeIdentifier(current.Name));
+        }
+        segments.Reverse();
+        return string.Join(".", segments);
+    }
+
+    // The containing types from the outermost to the innermost.
+    static List<INamedTypeSymbol> GetContainingTypeChain(INamedTypeSymbol containingType)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? current = containingType; current is not null; current = current.ContainingType)
+        {
+            chain.Add(current);
+        }
+        chain.Reverse();
+        return chain;
+    }
+
+    // Writes the namespace and every containing type declaration,
+    // one per line indented by nesting depth, e.g.
+    // "namespace Demo { partial class Outer<T> { partial class
+    // Inner {", and returns the indent for the method declaration
+    // inside the innermost type. Every containing type must be
+    // repeated in full: omitting an outer type or a type parameter
+    // list declares a different type, and the generated method
+    // then implements nothing (CS8795/CS0759) with no Piet
+    // diagnostic. includeUnsafeContainingTypes is for the error
+    // stub only (see FormatPartialTypeDeclaration).
+    static string AppendContainingTypeOpening(
+        StringBuilder builder, string? ns, INamedTypeSymbol containingType,
+        bool includeUnsafeContainingTypes = false)
+    {
+        if (ns is not null)
+        {
+            builder.Append("namespace ").Append(ns).AppendLine(" {");
+            builder.AppendLine();
+        }
+        var chain = GetContainingTypeChain(containingType);
+        for (var depth = 0; depth < chain.Count; depth++)
+        {
+            var indent = new string(' ', depth * 4);
+            builder.Append(indent).AppendLine(FormatPartialTypeDeclaration(chain[depth], includeUnsafeContainingTypes));
+            builder.Append(indent).AppendLine("{");
+        }
+        return new string(' ', chain.Count * 4);
+    }
+
+    // The closing braces matching AppendContainingTypeOpening.
+    static void AppendContainingTypeClosing(
+        StringBuilder builder, string? ns, INamedTypeSymbol containingType)
+    {
+        var chain = GetContainingTypeChain(containingType);
+        for (var depth = chain.Count - 1; depth >= 0; depth--)
+        {
+            builder.Append(new string(' ', depth * 4)).AppendLine("}");
+        }
+        if (ns is not null)
+        {
+            builder.AppendLine("}");
+        }
+    }
+
+    // The partial declaration of one containing type, e.g.
+    // "readonly ref partial struct Sample<T>". Accessibility,
+    // abstract, static, and sealed are deliberately not copied: a
+    // partial declaration that omits them merges with the user's
+    // declaration, which carries the real modifiers. readonly,
+    // ref, and record are copied because they are part of the type
+    // kind and must agree across partial parts, or the generated
+    // part does not merge (matching the Brainfuck generator's
+    // Utils.ToTypeDeclarationBeforeOpeningBrace). The type
+    // parameter list is copied, with variance (which must agree
+    // across partial parts of an interface, CS1067) and verbatim
+    // escaping for keyword names, but constraints are not: unlike
+    // a partial method, a partial type carries its constraints on
+    // one part only. Arity, not IsGenericType, decides the list: a
+    // non-generic type nested in a generic type declares no type
+    // parameters of its own. unsafe is copied only when the caller
+    // asks for it (the error stub): without it a stub signature
+    // naming a pointer type fails with CS0214, but with it a
+    // success-path body containing await/yield would fail with
+    // CS4004/CS1629, and supported signatures never name pointer
+    // types.
+    static string FormatPartialTypeDeclaration(INamedTypeSymbol containingType, bool includeUnsafe = false)
     {
         var typeKeyword = containingType.TypeKind switch
         {
@@ -1397,9 +1458,26 @@ public partial class MethodGenerator : IIncrementalGenerator
             TypeKind.Class when containingType.IsRecord => "record",
             _ => "class",
         };
-        var modifiers = (containingType.IsReadOnly ? "readonly " : string.Empty)
+        var modifiers = string.Empty;
+        if (includeUnsafe && containingType.DeclaringSyntaxReferences.Any(static reference =>
+                reference.GetSyntax() is TypeDeclarationSyntax declaration
+                && declaration.Modifiers.Any(
+                    static modifier => modifier.IsKind(SyntaxKind.UnsafeKeyword))))
+        {
+            modifiers += "unsafe ";
+        }
+        modifiers += (containingType.IsReadOnly ? "readonly " : string.Empty)
             + (containingType.IsRefLikeType ? "ref " : string.Empty);
-        return $"{modifiers}partial {typeKeyword}";
+        var typeParameters = containingType.Arity == 0
+            ? string.Empty
+            : $"<{string.Join(", ", containingType.TypeParameters.Select(static typeParameter =>
+                (typeParameter.Variance switch
+                {
+                    VarianceKind.Out => "out ",
+                    VarianceKind.In => "in ",
+                    _ => string.Empty,
+                }) + EscapeIdentifier(typeParameter.Name)))}>";
+        return $"{modifiers}partial {typeKeyword} {EscapeIdentifier(containingType.Name)}{typeParameters}";
     }
 
     static string GetAccessibility(Accessibility accessibility) => accessibility switch
@@ -2092,7 +2170,6 @@ public partial class MethodGenerator : IIncrementalGenerator
         IMethodSymbol methodSymbol,
         string declarationModifiers,
         string? ns,
-        string partialTypeDeclaration,
         AdditionalImageFile? additionalImageFile,
         string? projectDirectory,
         int? codelSize,
@@ -2101,40 +2178,29 @@ public partial class MethodGenerator : IIncrementalGenerator
         string message)
     {
         var sb = new StringBuilder();
-
-        if (ns is not null)
-        {
-            sb.Append("namespace ").Append(ns).AppendLine(" {");
-            sb.AppendLine();
-        }
-
-        sb.Append(partialTypeDeclaration).Append(' ')
-          .Append(methodSymbol.ContainingType.Name).AppendLine();
-        sb.AppendLine("{");
+        var indent = AppendContainingTypeOpening(
+            sb, ns, methodSymbol.ContainingType, includeUnsafeContainingTypes: true);
 
         var parameters = string.Join(", ", methodSymbol.Parameters.Select(FormatParameter));
 
         if (additionalImageFile is not null || codelSize is not null || program is not null)
         {
             // 使用データを表す属性
-            sb.Append("    ");
+            sb.Append(indent);
             AddGeneratedPietInfo(additionalImageFile, codelSize, program, projectDirectory, sb);
         }
         if (!HasGeneratedCodeAttribute(methodSymbol))
         {
-            sb.Append("    ").AppendLine(GeneratedCodeAttributeSource);
+            sb.Append(indent).AppendLine(GeneratedCodeAttributeSource);
         }
-        sb.Append("    ").Append(declarationModifiers).Append(' ').Append(FormatReturnType(methodSymbol))
+        sb.Append(indent).Append(declarationModifiers).Append(' ').Append(FormatReturnType(methodSymbol))
           .Append(' ').Append(EscapeIdentifier(methodSymbol.Name)).Append(FormatTypeParameterList(methodSymbol))
           .Append('(').Append(parameters).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
-        sb.AppendLine("    {");
-        sb.AppendLine($"        throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
-        sb.AppendLine("    }");
+        sb.Append(indent).AppendLine("{");
+        sb.Append(indent).AppendLine($"    throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
+        sb.Append(indent).AppendLine("}");
 
-        sb.AppendLine("}");
-
-        if (ns is not null)
-            sb.AppendLine("}");
+        AppendContainingTypeClosing(sb, ns, methodSymbol.ContainingType);
 
         return (new EmittedMethod(sb.ToString()), GeneratorFeatures.None);
     }

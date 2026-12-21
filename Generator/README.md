@@ -164,6 +164,15 @@ Nullable string input (`string?`) treats `null` as empty input.
 `PT0003`. A logger parameter is one of the ways to supply an
 `ILogger`; see [Logger Support](#logger-support).
 
+The containing type may be generic and/or nested
+(`partial class Outer<T> { public partial class Inner { ... } }`);
+the generated partial declaration repeats the whole containing
+chain, including type parameter lists and interface variance.
+Generic methods themselves remain unsupported and report
+`PT0003`, whatever their type parameter constraints. A
+`file`-local containing type is not supported: the generated
+part lives in a different file and cannot merge with it.
+
 ## Required I/O Diagnostics
 
 Exit-code signatures (`int` / `Task<int>` / `ValueTask<int>`) are supported and currently return `0` for normal Piet completion.
