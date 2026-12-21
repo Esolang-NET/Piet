@@ -2126,8 +2126,12 @@ public class MethodGeneratorTests
     [Arguments("public partial void Run<T, U>() where T : U where U : class;", "public partial void Run<T, U>() where T : U where U : class")]
     [Arguments("public partial void Run<T>() where T : System.IEquatable<T>;", "public partial void Run<T>() where T : global::System.IEquatable<T>")]
     [Arguments("public partial void Run<T>() where T : System.Collections.Generic.List<string?>?;", "public partial void Run<T>() where T : global::System.Collections.Generic.List<string?>?")]
+#if NET
+    // allows ref struct needs a runtime with by-ref-like generics;
+    // on net48 the defining declaration itself is CS9240.
     [Arguments("public partial void Run<T>() where T : allows ref struct;", "public partial void Run<T>() where T : allows ref struct")]
     [Arguments("public partial void Run<T>() where T : IFoo, new(), allows ref struct;", "public partial void Run<T>() where T : global::Demo.IFoo, new(), allows ref struct")]
+#endif
     [Arguments("public static partial void Run<T>() where T : class;", "public static partial void Run<T>() where T : class")]
     [Arguments("public partial void Run<@class>() where @class : class;", "public partial void Run<@class>() where @class : class")]
     [Arguments("public partial void Run<T>() where T : IFoo?;", "public partial void Run<T>() where T : global::Demo.IFoo?")]
