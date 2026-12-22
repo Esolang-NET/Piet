@@ -5048,6 +5048,371 @@ public partial class Sample
         await AssertNoErrors([], classicOutput, CancellationToken);
     }
 
+    // Keyword names and generated-local collisions: the generated
+    // declaration already escaped keyword method/parameter/containing
+    // type names, but the generated body used the binder's raw names
+    // as expressions (string input @using emitted a bare `using`),
+    // and a user parameter or logger field named like a generated
+    // local (__pietBytes and friends) collided with or was shadowed
+    // by that local. Every shape below must compile with no error
+    // beyond the expected Piet diagnostic on the error-stub paths.
+    // The program reads a number and a character and outputs a byte,
+    // so the input/output delegates and locals are all emitted.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_KeywordNames_Compile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Keyword namespace segment, containing type, method,
+            // input, output, logger, and cancellation token names.
+            ($$"""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @namespace(
+                    string @using,
+                    System.IO.TextWriter @public,
+                    Microsoft.Extensions.Logging.ILogger @private,
+                    System.Threading.CancellationToken @protected);
+            }
+            """, null),
+            // Nullable string input with a keyword name (the
+            // Piet-side nullable-string normalization path).
+            ($$"""
+            #nullable enable
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string? @event);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string RunNonNullable(string @class);
+            }
+            """, null),
+            // Keyword logger field.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                readonly Microsoft.Extensions.Logging.ILogger @class = null!;
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Keyword logger primary constructor parameter.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample(
+                Microsoft.Extensions.Logging.ILogger @class)
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Contextual-keyword names, keyword reader/writer
+            // parameters, and a keyword cancellation token on the
+            // async-enumerable shape (EnumeratorCancellation).
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @record(
+                    System.IO.TextReader @in,
+                    System.IO.Pipelines.PipeWriter @out);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunPipeSync(
+                    System.IO.Pipelines.PipeReader @class,
+                    System.IO.TextWriter @event,
+                    System.Threading.CancellationToken @namespace);
+
+                // `await` is a contextual keyword: valid unescaped
+                // in the defining declaration, but a keyword in
+                // expression position inside the async generated
+                // body, so it must be escaped there.
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAwait(string await);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Collections.Generic.IAsyncEnumerable<byte>
+                    RunAsyncEnumerable(
+                        System.IO.Pipelines.PipeReader @event,
+                        System.Threading.CancellationToken @class);
+            }
+            """, null),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GeneratedLocalCollisions_Compile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Logger field named like the generated output local:
+            // the local must not shadow the field the logger
+            // expression refers to.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                readonly Microsoft.Extensions.Logging.ILogger __pietBytes = null!;
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Parameters named like generated locals and local
+            // functions, across the sync/async/enumerable shapes.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string RunString(string __pietStringReader);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunText(
+                    string __line,
+                    System.IO.TextWriter __pietTextWriter);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunPipe(
+                    System.IO.Pipelines.PipeReader __pietPipeReader,
+                    System.IO.Pipelines.PipeWriter __pietPipeWriter);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Collections.Generic.IEnumerable<byte>
+                    RunEnumerable(
+                        string __pietByte,
+                        System.Threading.CancellationToken __pietReadNumber);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAsync(
+                        string __pietReadNumberAsync,
+                        System.Threading.CancellationToken __ct);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunLoggerCollision(
+                    string input,
+                    System.IO.TextWriter output,
+                    Microsoft.Extensions.Logging.ILogger __pietWriteByte);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunWriteByteParameterCollision(
+                    string input,
+                    System.IO.Pipelines.PipeWriter output,
+                    System.Threading.CancellationToken b);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAsyncInnerCollisions(
+                        System.IO.TextReader __lineTask,
+                        Microsoft.Extensions.Logging.ILogger __pietWriter,
+                        System.Threading.CancellationToken ___ct);
+            }
+            """, null),
+            // A containing type parameter named like a generated
+            // local, and a user type shadowing the Esolang name the
+            // generated info attribute used to be resolved through.
+            ($$"""
+            namespace Demo;
+
+            public class Esolang
+            {
+            }
+
+            public partial class Sample<__pietBytes>
+            {
+                [global::Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Logger field inherited from a base class, named like
+            // a generated local; and a primary constructor logger
+            // with the same collision.
+            ($$"""
+            namespace Demo;
+
+            public class Base
+            {
+                protected readonly Microsoft.Extensions.Logging.ILogger __pietBytes = null!;
+            }
+
+            public partial class Sample : Base
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+
+            public partial class Primary(
+                Microsoft.Extensions.Logging.ILogger __pietBytes)
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Both the generated local's name and its first
+            // underscore-suffixed fallback are taken by parameters.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(
+                    string __pietBytes,
+                    System.Threading.CancellationToken __pietBytes_);
+            }
+            """, null),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_KeywordNames_ErrorStubsCompile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Error stub: generic method with keyword names
+            // everywhere (PT0003, still unsupported).
+            ($$"""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @namespace<@using>(string @public)
+                    where @using : class;
+            }
+            """, "PT0003"),
+            // Error stub: missing image with keyword names.
+            ("""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public partial string @namespace(string @using);
+            }
+            """, "PT0005"),
+            // Error stub: unsupported keyword-named return type.
+            ($$"""
+            namespace Demo;
+
+            public class @event
+            {
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial @event Run();
+            }
+            """, "PT0002"),
+            // Error stub: constraint naming a keyword-named type.
+            ($$"""
+            namespace Demo;
+
+            public class @event
+            {
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void Run<T>() where T : @event;
+            }
+            """, "PT0003"),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+        // PT0018 with keyword names: nothing is generated, and the
+        // only compiler errors are the partial-method ones PT0018
+        // explains.
+        var (pt0018Diagnostics, pt0018Generated, pt0018Output) = RunCoverage(
+            $$"""
+            namespace Demo.@class;
+
+            public class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string @namespace(string @using);
+            }
+            """,
+            CancellationToken);
+        await Assert.That(pt0018Diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0018"])
+            .Because(string.Join(
+                "\n", pt0018Diagnostics.Select(static d => d.ToString())));
+        await Assert.That(pt0018Generated).DoesNotContain("@namespace");
+        await Assert.That(pt0018Output.GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error
+                    && d.Id is not ("CS8795" or "CS0751")))
+            .IsEmpty()
+            .Because(string.Join(
+                "\n",
+                pt0018Output.GetDiagnostics(CancellationToken)
+                    .Select(static d => d.ToString())));
+    }
+
+    async Task AssertKeywordCollisionCases(
+        (string Source, string? ExpectedDiagnostic)[] cases,
+        CancellationToken CancellationToken)
+    {
+        foreach (var (source, expectedDiagnostic) in cases)
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken);
+            if (expectedDiagnostic is null)
+            {
+                await Assert.That(diagnostics
+                        .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                    .IsEmpty()
+                    .Because(string.Join(
+                        "\n", diagnostics.Select(static d => d.ToString())));
+            }
+            else
+            {
+                await Assert.That(diagnostics.Select(static x => x.Id))
+                    .IsEquivalentTo([expectedDiagnostic])
+                    .Because(string.Join(
+                        "\n", diagnostics.Select(static d => d.ToString())));
+            }
+            // The real compilation, generated code included, must
+            // have no compiler error on top of the Piet diagnostic.
+            await AssertNoErrors([], output, CancellationToken);
+            // A dropped [EnumeratorCancellation] (CS8425) or a
+            // dropped nullable-string fallback (CS8604) would only
+            // warn, so assert those warnings away explicitly.
+            await Assert.That(output.GetDiagnostics(CancellationToken)
+                    .Where(static d => d.Id is "CS8425" or "CS8604"))
+                .IsEmpty()
+                .Because(generated);
+        }
+    }
+
     [Test]
     [Timeout(Constant.Timeout)]
     public async Task Generator_DuplicateInputKinds_ReportDuplicateParameter(CancellationToken CancellationToken)
