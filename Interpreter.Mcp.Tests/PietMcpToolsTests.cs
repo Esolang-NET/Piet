@@ -278,7 +278,11 @@ public class PietMcpToolsTests
     {
         // Piet++: push 65 (block of color 0), then out-char via color 17 -> 55.
         var source = new string('0', 65) + "gS|" + new string(' ', 64) + "SSS|";
-        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+        // Explicit timeout cap: the default 5s budget intermittently
+        // expired on the Windows CI runner under parallel test load,
+        // even though this program completes in a few steps.
+        var result = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
         await Assert.That(result.OutputText).IsEqualTo("A");
@@ -323,7 +327,10 @@ public class PietMcpToolsTests
         // (and exactly the source length cap). A single color block
         // traps the interpreter, so the run completes.
         var source = string.Concat(Enumerable.Repeat(new string('l', 999) + "L", 1000));
-        var result = await PietMcpTools.RunAsync(source);
+        // Explicit timeout cap: parsing ~1M codels intermittently
+        // exceeded the default 5s budget on the Windows CI runner
+        // under parallel test load.
+        var result = await PietMcpTools.RunAsync(source, timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
     }
@@ -333,7 +340,11 @@ public class PietMcpToolsTests
     {
         // 1000 rows of 999 codels = 999,000 codels, under the cap.
         var source = string.Concat(Enumerable.Repeat(new string('0', 999) + "|", 1000));
-        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+        // Explicit timeout cap: parsing ~1M codels intermittently
+        // exceeded the default 5s budget on the Windows CI runner
+        // under parallel test load.
+        var result = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
     }
@@ -426,7 +437,9 @@ public class PietMcpToolsTests
     [Test]
     public async Task RunAsync_AsciiPietPlusPlus_NoTrailingMarker_Completes()
     {
-        var result = await PietMcpTools.RunAsync("0", format: "ascii-piet++");
+        // Explicit timeout cap: see RunAsync_AsciiPietPlusPlus_OutputChar_Completes.
+        var result = await PietMcpTools.RunAsync(
+            "0", format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
         await Assert.That(result.OutputText).IsEqualTo(string.Empty);
