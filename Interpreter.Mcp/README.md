@@ -16,7 +16,7 @@ Or run it without installing, via `dnx`:
 dnx dotnet-piet-mcp --yes
 ```
 
-These commands install or run the latest stable release (4.1.1); no
+These commands install or run the latest stable release (4.1.2); no
 `--prerelease` flag is needed.
 
 GitHub Releases also carry MCP Bundles (`.mcpb`) for MCP clients
@@ -29,7 +29,7 @@ as the other release assets, and the MCP Registry entry lists them
 alongside the NuGet package. On a platform or architecture
 without a bundle, use `dnx dotnet-piet-mcp` instead.
 
-This document describes 4.1.1;
+This document describes 4.1.2;
 `piet_step`, `piet_parse`, and state tokens are new in 4.0.0
 and are not available in 3.2.2 or earlier (which only had
 `piet_run`).
