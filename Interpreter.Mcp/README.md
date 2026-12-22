@@ -57,6 +57,7 @@ arguments. Point your MCP client at it, for example:
 | --- | --- |
 | `piet_run` | Run a Piet program from ascii-piet text source and return its output, or resume from a state token under a step limit. |
 | `piet_step` | Execute a Piet program up to a step count and return the interpreter state at that point, for debugging; resume incrementally from a state token or re-execute from the start. |
+| `piet_state` | Decode a state token and return its full contents as JSON, without executing anything. |
 | `piet_parse` | Convert between a Piet image and ascii-piet / ascii-piet++ text, in either direction, with the character-to-color table. |
 
 `piet_run` is one-shot: input is supplied up front and there is no session
@@ -265,6 +266,26 @@ the full top-level depth, `stackTruncated` whether anything was
 omitted or cut off, and `parentStackDepth` the Piet++ navigation depth
 of the current stack. The state token, by contrast, always carries the
 full untruncated stack.
+
+## Inspecting a state token with `piet_state`
+
+`piet_state` decodes a previous result's `stateToken` (passed as
+`state`, required, at most 1,000,000 characters; `timeoutMs`
+defaults to 5,000 and is capped at 30,000) and returns its full
+contents without executing anything. The result contains `status`
+(`completed`, `invalid_request`, or `timeout`), `state`, and
+`error`. `state` is the compact short-key envelope the
+`dotnet-piet state` command writes — `v`/`lg`/`sr`/`sh`/`sy`/
+`wd`/`ht`/`st`/`ic`/`cl`/`x`, with `null`/`false`/zero values
+omitted and the stack in full (standard Piet as the integer array
+`x.s`; Piet++ as the `x.n`/`x.c`/`x.pa` node-table graph form
+with `[id]` references, preserving stack sharing). See the
+[dotnet-piet README](../Interpreter/README.md#inspecting-a-state-token-with-state)
+for the full key table. The form is read-only: it describes the
+token and cannot be edited back into one; resume by passing the
+original token as `state` to `piet_run`/`piet_step`. A malformed,
+wrong-language, wrong-version, or over-limit token is
+`invalid_request` with the decoder's message.
 
 ## Converting with `piet_parse`
 

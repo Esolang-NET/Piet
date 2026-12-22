@@ -1065,10 +1065,17 @@ public class PietMcpToolsTests
             await Assert.That(client.ServerInfo?.Version).DoesNotEndWith(".0.0.0");
 
             var tools = await client.ListToolsAsync(cancellationToken: cancellation.Token);
-            await Assert.That(tools.Count).IsEqualTo(3);
+            await Assert.That(tools.Count).IsEqualTo(4);
             await Assert.That(tools[0].Name).IsEqualTo("piet_run");
             await Assert.That(tools[1].Name).IsEqualTo("piet_step");
-            await Assert.That(tools[2].Name).IsEqualTo("piet_parse");
+            await Assert.That(tools[2].Name).IsEqualTo("piet_state");
+            await Assert.That(tools[3].Name).IsEqualTo("piet_parse");
+
+            var stateSchema = tools[2].ReturnJsonSchema?.GetRawText() ?? string.Empty;
+            await Assert.That(stateSchema).Contains("completed");
+            await Assert.That(stateSchema).Contains("invalid_request");
+            await Assert.That(stateSchema).Contains("timeout");
+            await Assert.That(stateSchema).Contains("lg language tag");
 
             var outputSchema = tools[0].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(outputSchema).Contains("completed");
@@ -1138,6 +1145,29 @@ public class PietMcpToolsTests
             // result's token resumes to completion without source.
             var pausedToken = stepStructured.GetProperty("stateToken").GetString();
             await Assert.That(pausedToken).IsNotNull();
+
+            // piet_state decodes the same token without executing:
+            // the short-key envelope carries lg 2, the embedded
+            // source, cumulative steps, and the stack in x.s.
+            var stateResult = await client.CallToolAsync(
+                "piet_state",
+                new Dictionary<string, object?> { ["state"] = pausedToken },
+                cancellationToken: cancellation.Token);
+            var stateStructured = stateResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(stateStructured.GetProperty("status").GetString())
+                .IsEqualTo("completed");
+            var stateEnvelope = stateStructured.GetProperty("state");
+            await Assert.That(stateEnvelope.GetProperty("v").GetInt32())
+                .IsEqualTo(1);
+            await Assert.That(stateEnvelope.GetProperty("lg").GetInt32())
+                .IsEqualTo(2);
+            await Assert.That(stateEnvelope.GetProperty("sr").GetString())
+                .IsEqualTo(OutputCharProgram('A'));
+            await Assert.That(stateEnvelope.GetProperty("st").GetInt64())
+                .IsEqualTo(1);
+            await Assert.That(stateEnvelope.GetProperty("x")
+                .GetProperty("s")[0].GetInt32()).IsEqualTo(65);
             var resumedResult = await client.CallToolAsync(
                 "piet_step",
                 new Dictionary<string, object?>
@@ -1268,7 +1298,7 @@ public class PietMcpToolsTests
 
             // piet_parse round trip over the protocol: text to PNG
             // image content, then back to text.
-            var parseSchema = tools[2].ReturnJsonSchema?.GetRawText() ?? string.Empty;
+            var parseSchema = tools[3].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(parseSchema).Contains("colorTable");
             await Assert.That(parseSchema).Contains("imageBase64");
             var renderedResult = await client.CallToolAsync(
