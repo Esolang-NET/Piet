@@ -41,7 +41,7 @@ jobs:
           matched=false
           while IFS= read -r file; do
             case "$file" in
-              Interpreter/*|Interpreter.Step/*|Interpreter.Mcp/*|Processor/*|Parser/*|share/*|Directory.Build.props|Directory.Build.targets|global.json|.github/workflows/aot.yml)
+              Interpreter/*|Interpreter.Step/*|Interpreter.Mcp/*|Processor/*|Parser/*|share/*|Directory.Build.props|Directory.Build.targets|global.json|.github/workflows/aot.yml|.github/scripts/mcpb_bundle.py)
                 echo "Matched: $file"
                 matched=true
                 break
@@ -103,6 +103,28 @@ jobs:
         run: |
           dotnet pack ${{ env.PROJECT_PATH }} -r ${{ matrix.rid }} -c Release -o artifacts/
           dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -r ${{ matrix.rid }} -c Release -o artifacts/
+
+      # The release publish job runs on Linux, so it can only
+      # smoke-test the linux-x64 MCP bundle. Build and smoke-test
+      # the win-x64 bundle here instead, from the RID package just
+      # packed: static initialize / tools/list responses captured
+      # from the Windows executable, and a piet_parse PNG render
+      # proving libSkiaSharp.dll loads from beside it in the
+      # unpacked bundle.
+      - name: MCP bundle smoke test (Windows)
+        if: matrix.rid == 'win-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python=$(command -v python || command -v python3)
+          "$python" .github/scripts/mcpb_bundle.py install-cli \
+            --tool-path artifacts/mcpb-tools
+          "$python" .github/scripts/mcpb_bundle.py build \
+            --host-rid win-x64 \
+            --rids win-x64 \
+            --nupkg-dir artifacts \
+            --output-dir artifacts/mcpb \
+            --mcpb-cli artifacts/mcpb-tools/mcpb.exe
 
       - name: Upload Artifact (CI)
         uses: actions/upload-artifact@v7
