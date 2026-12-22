@@ -143,7 +143,13 @@ jobs:
           import sys, zipfile
           zipfile.ZipFile(sys.argv[1]).extractall("smoke-temp/pkg")
           PYEOF
-          tool_dir="smoke-temp/pkg/tools/net11.0/${rid}"
+          # RID tool packages lay out as tools/any/<rid>/; the
+          # portable 'any' package as tools/net11.0/any/.
+          if [ "$rid" = "any" ]; then
+            tool_dir="smoke-temp/pkg/tools/net11.0/any"
+          else
+            tool_dir="smoke-temp/pkg/tools/any/${rid}"
+          fi
           if [ "$rid" = "osx-x64" ] && [ ! -e /usr/libexec/rosetta/runtime ]; then
             softwareupdate --install-rosetta --agree-to-license
           fi
