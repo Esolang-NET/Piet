@@ -322,14 +322,18 @@ public sealed class ProcessorCoverageTests
     }
 
     [Test]
-    public async Task PrivateGuards_SlideWhiteVisitedAndFindEdge()
+    public async Task PrivateGuards_SlideWhiteInvalidDirectionPointer()
     {
-        // A DP outside 0-3 makes SlideWhite revisit its start cell,
-        // which the visited set reports as a failed slide.
+        // A DP outside 0-3 does not move: from a white codel the
+        // slide fails (the historical visited set reported the
+        // revisit), and from a non-white codel it has already
+        // arrived.
         var slideWhite = typeof(PietProcessor)
             .GetMethod("SlideWhite", BindingFlags.NonPublic | BindingFlags.Static)!;
         var args = new object[] { new[] { PietColor.White }, 1, 1, 0, 0, 4 };
         await Assert.That((bool)slideWhite.Invoke(null, args)!).IsFalse();
+        args = [new[] { PietColor.Red }, 1, 1, 0, 0, 4];
+        await Assert.That((bool)slideWhite.Invoke(null, args)!).IsTrue();
 
         var executorType = typeof(PietProcessor).Assembly
             .GetType("Esolang.Piet.Processor.PietPlusPlusExecutor")!;
@@ -337,20 +341,8 @@ public sealed class ProcessorCoverageTests
             .GetMethod("SlideWhite", BindingFlags.NonPublic | BindingFlags.Static)!;
         args = [new[] { (PietColor)63 }, 1, 1, 0, 0, 4];
         await Assert.That((bool)plusPlusSlide.Invoke(null, args)!).IsFalse();
-
-        // FindEdge rejects a DP outside 0-3.
-        var findEdge = typeof(PietProcessor)
-            .GetMethod("FindEdge", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var block = new List<(int x, int y)> { (0, 0), (1, 0) };
-        try
-        {
-            findEdge.Invoke(null, [block, 4, 0]);
-            throw new InvalidOperationException("FindEdge should have thrown.");
-        }
-        catch (TargetInvocationException ex)
-        {
-            await Assert.That(ex.InnerException).IsTypeOf<InvalidOperationException>();
-        }
+        args = [new[] { (PietColor)1 }, 1, 1, 0, 0, 4];
+        await Assert.That((bool)plusPlusSlide.Invoke(null, args)!).IsTrue();
     }
 
     [Test]

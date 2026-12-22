@@ -48,22 +48,32 @@ static class PietPlusPlusExecutor
         return dg * 16 + dr * 4 + db;
     }
 
+    // Slides through white codels in the direction pointer's
+    // direction until a non-white codel is reached. The slide is a
+    // straight line, so it can never revisit a codel and needs no
+    // visited set; a direction pointer outside 0-3 does not move at
+    // all, which the historical visited set reported as a failed
+    // slide from a white codel (and as already arrived from a
+    // non-white one), and that behavior is kept explicitly.
     static bool SlideWhite(IReadOnlyList<PietColor> codels, int width, int height,
         ref int x, ref int y, int dp)
     {
-        var visited = new HashSet<int>();
+        var dx = PietProcessor.DpDx(dp);
+        var dy = PietProcessor.DpDy(dp);
+        if (dx == 0 && dy == 0)
+            return (byte)codels[y * width + x] != White;
+
         while (true)
         {
-            var idx = y * width + x;
-            if (!visited.Add(idx))
-                return false;
-            if ((byte)codels[idx] != White)
+            if ((byte)codels[y * width + x] != White)
                 return true;
-            var nx = x + PietProcessor.DpDx(dp);
-            var ny = y + PietProcessor.DpDy(dp);
+
+            var nx = x + dx;
+            var ny = y + dy;
             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                 || (byte)codels[ny * width + nx] == Black)
                 return false;
+
             x = nx;
             y = ny;
         }
@@ -112,16 +122,23 @@ static class PietPlusPlusExecutor
         var parentStacks = context.SeedParentStacks ?? [];
         var currentStack = context.SeedNestedStack ?? [];
 
+        // One flood-fill scratch for the whole run: each step's
+        // block count / edge selection reuses it and allocates
+        // nothing. Created on the first step, so a run cancelled
+        // before it starts allocates nothing for it.
+        FloodFillScratch? floodFill = null;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             var blockColor = (byte)program[cx, cy];
-            var blockCells = PietProcessor.FloodFill(program.Codels, width, height, cx, cy);
+            floodFill ??= new FloodFillScratch(width, height);
+            var blockSize = floodFill.FloodFill(program.Codels, width, height, cx, cy);
             var moved = false;
             PietStepInfo? stepInfo = null;
 
             for (var attempt = 0; attempt < 8; attempt++)
             {
-                var (x, y) = PietProcessor.FindEdge(blockCells, dp, cc);
+                var (x, y) = floodFill.Edge(dp, cc);
                 var nx = x + PietProcessor.DpDx(dp);
                 var ny = y + PietProcessor.DpDy(dp);
 
@@ -144,7 +161,7 @@ static class PietPlusPlusExecutor
                         // step enters the color the slide landed on.
                         stepInfo = new PietStepInfo(
                             null, (PietColor)blockColor, program[wx, wy],
-                            blockCells.Count, cx, cy, wx, wy);
+                            blockSize, cx, cy, wx, wy);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -187,7 +204,7 @@ static class PietPlusPlusExecutor
                             }
                             break;
                         case 4: // PushInt: push block size as integer
-                            currentStack.Add(PietPlusPlusValue.FromInt(blockCells.Count));
+                            currentStack.Add(PietPlusPlusValue.FromInt(blockSize));
                             break;
                         case 5: // Roll
                             if (currentStack.Count >= 2)
@@ -379,7 +396,7 @@ static class PietPlusPlusExecutor
 
                 stepInfo = new PietStepInfo(
                     commandName, (PietColor)blockColor, (PietColor)nextColor,
-                    blockCells.Count, cx, cy, nx, ny);
+                    blockSize, cx, cy, nx, ny);
                 cx = nx;
                 cy = ny;
                 moved = true;

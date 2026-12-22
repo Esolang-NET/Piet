@@ -60,6 +60,14 @@ public sealed class PietContext
     List<List<PietPlusPlusValue>>? stateParentStacks;
     int stateParentStackDepth;
 
+    // Flood-fill scratch for CaptureState's block-size count,
+    // allocated on first use and reused by later snapshots so
+    // capturing state per step does not allocate program-sized
+    // arrays each time. Separate from the run's own scratch, so a
+    // snapshot taken while a run is suspended cannot disturb the
+    // run's fill.
+    FloodFillScratch? captureScratch;
+
     /// <summary>
     /// Initializes a context for the given program and language variant.
     /// </summary>
@@ -272,8 +280,9 @@ public sealed class PietContext
         else
         {
             blockColor = program[stateX, stateY];
-            blockSize = PietProcessor.FloodFill(
-                program.Codels, program.Width, program.Height, stateX, stateY).Count;
+            captureScratch ??= new FloodFillScratch(program.Width, program.Height);
+            blockSize = captureScratch.FloodFill(
+                program.Codels, program.Width, program.Height, stateX, stateY);
         }
 
         IReadOnlyList<PietStackValue> stack;
