@@ -6,6 +6,12 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.1.2] - 2026-12-22
+
+### Changed
+
+- Version set to `4.1.2`, aligned with the shared Abstractions 4.1.2 release. Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `4.1.2`, which escapes keyword names in binder expressions and fixes logger auto-detection accessibility.
+
 ### Added
 
 - `dotnet-piet-mcp`: GitHub Releases now also carry MCP Bundles (`.mcpb`), one per RID (`dotnet-piet-mcp-<tag>-win-x64.mcpb`, `-linux-x64`, `-osx-x64`, `-osx-arm64`), for MCP clients that install servers from bundles. Each bundle holds the Native AOT executable with the `libSkiaSharp` it needs beside it under `server/` (the same flat layout as the standalone executable zips, extracted from the RID tool package), a generated `manifest.json` (manifest_version 0.3, binary server, platform restricted to the bundle's OS, the icon resized to 512x512, and static `initialize` / `tools/list` responses captured from the linux-x64 executable and shared by all four bundles), and `LICENSE`. The release workflow validates and packs the bundles with a pinned, hash-verified `mcpb.cli` before NuGet staging, smoke-tests the unpacked linux-x64 bundle against the static responses (including a `piet_parse` PNG render through the bundled `libSkiaSharp`), and includes the bundles in the build provenance attestation and the Release assets (asserting 8 standalone zips and 4 bundles); the Windows bundle gets the same build-and-smoke treatment in the Native AOT CI win-x64 job (the linux-x64 bundle path is exercised there too), and the release workflow probes the win-x64 executable with `libSkiaSharp.dll` beside it on its Windows AOT runner before anything is staged. The bundles are unsigned. The MCP Registry submission is generated at publish time: `publish-mcp.yml` downloads the four bundles from the GitHub Release `v<version>` by exact asset name, verifies each bundle's build-provenance attestation and bundled manifest name/version, computes their SHA-256, and appends them as `registryType: "mcpb"` packages (asset URL identifier, `fileSha256`, stdio transport) to a submission copy of `server.json`, failing clearly if an asset is missing; the repository `server.json` stays NuGet-only so no hash is committed stale. The manifest description and long description name `dnx dotnet-piet-mcp` as the fallback for platforms or architectures without a bundle.
@@ -294,7 +300,8 @@ CancellationToken)` signature change from `4.0.0-alpha.2`.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.1.2...HEAD
+[4.1.2]: https://github.com/Esolang-NET/Piet/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/Esolang-NET/Piet/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Esolang-NET/Piet/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/Esolang-NET/Piet/compare/v4.0.0...v4.0.1
