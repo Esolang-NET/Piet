@@ -168,8 +168,15 @@ The containing type may be generic and/or nested
 (`partial class Outer<T> { public partial class Inner { ... } }`);
 the generated partial declaration repeats the whole containing
 chain, including type parameter lists and interface variance.
-Generic methods themselves remain unsupported and report
-`PT0003`, whatever their type parameter constraints. Every
+The method itself may also be generic: its type parameter list
+and constraint clauses (`class` / `class?` / `struct` /
+`notnull` / `unmanaged` / `new()` / base-type, interface, and
+type-parameter constraints, including `allows ref struct`) are
+repeated on the generated implementation, as a partial method
+requires. The parameter and return types must still be among
+the supported types above, so a parameter or return value of a
+type parameter type reports `PT0003` / `PT0002`, and a `ref` /
+`ref readonly` return reports `PT0002`. Every
 containing type must be declared `partial` and must not be
 `file`-local (the generated part lives in a different file and
 cannot merge with a `file`-local type); otherwise the method
