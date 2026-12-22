@@ -74,6 +74,36 @@ jobs:
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
           dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
 
+      # The .mcpb bundles are packed in the publish job on Linux,
+      # where the Windows executable cannot run; probe the win-x64
+      # MCP binary here instead (with libSkiaSharp.dll beside it, as
+      # in the bundle) so a broken Windows build fails before
+      # anything is staged.
+      - name: Smoke test Windows MCP executable
+        if: matrix.rid == 'win-x64'
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          if [[ ! "$tag" =~ ^v[0-9][^/[:space:]]*$ ]]; then
+            echo "::error::Release tag must look like v<version>, got: $tag" >&2
+            exit 1
+          fi
+          shopt -s nullglob
+          pkgs=(artifacts/dotnet-piet-mcp.win-x64.*.nupkg)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one dotnet-piet-mcp.win-x64.*.nupkg, found ${#pkgs[@]}: ${pkgs[*]:-none}" >&2
+            exit 1
+          fi
+          python=$(command -v python || command -v python3)
+          "$python" -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); z.extract('tools/any/win-x64/dotnet-piet-mcp.exe', 'smoke-temp'); z.extract('tools/any/win-x64/libSkiaSharp.dll', 'smoke-temp')" "${pkgs[0]}"
+          "$python" .github/scripts/mcpb_bundle.py probe \
+            --executable smoke-temp/tools/any/win-x64/dotnet-piet-mcp.exe \
+            --expect-version "${tag#v}"
+          rm -rf smoke-temp
+
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4
         with:

@@ -19,11 +19,13 @@ native loader finds the library next to the executable.
 """
 
 import argparse
+import base64
 import hashlib
+import http.client
 import json
 import os
 import queue
-import shutil
+import re
 import struct
 import subprocess
 import sys
@@ -43,6 +45,9 @@ from pathlib import Path
 MCPB_CLI_VERSION = "0.3.5"
 MCPB_CLI_SHA256 = "5a62d83e8f87582024871d413de020ced8603a1c15f185f831b6b448629e975f"
 MCPB_CLI_PACKAGE = "mcpb.cli"
+MCPB_CLI_VERSION_STRING = "0.3.5+b69dcabc062903e1e883aac77ab6295e245263c8"
+EXPECTED_TOOLS = ["piet_run", "piet_step", "piet_parse"]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TOOL = "dotnet-piet-mcp"
 RIDS = ["win-x64", "linux-x64", "osx-x64", "osx-arm64"]
@@ -73,7 +78,9 @@ def probe(executable, extra_call=None, timeout=60):
     """Run initialize + tools/list (plus an optional tools/call) over stdio.
 
     Returns {request_id: result}. Fails on JSON-RPC errors, a closed
-    stdout, or a response that does not arrive within the timeout.
+    stdout, a response that does not arrive within the timeout, a
+    server that does not exit after stdin closes, or a non-zero exit.
+    Server-initiated notifications are skipped.
     """
     requests = [
         {
@@ -105,48 +112,74 @@ def probe(executable, extra_call=None, timeout=60):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         bufsize=1,
     )
     lines = queue.Queue()
     stderr_lines = []
 
     def read_stdout():
-        for line in proc.stdout:
-            lines.put(line)
-        lines.put(None)
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
 
     def read_stderr():
         for line in proc.stderr:
             stderr_lines.append(line.rstrip())
 
     threading.Thread(target=read_stdout, daemon=True).start()
-    threading.Thread(target=read_stderr, daemon=True).start()
+    stderr_thread = threading.Thread(target=read_stderr, daemon=True)
+    stderr_thread.start()
+
+    def diagnostics():
+        stderr_thread.join(timeout=2)
+        return f"stderr: {stderr_lines}"
 
     responses = {}
+    failure = None
     try:
         for request in requests:
-            proc.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
-            proc.stdin.flush()
+            try:
+                proc.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError) as error:
+                failure = (
+                    f"{executable}: stdin closed while sending "
+                    f"{request['method']}: {error}; {diagnostics()}"
+                )
+                break
             if "id" not in request:
                 continue
-            try:
-                line = lines.get(timeout=timeout)
-            except queue.Empty:
-                fail(
-                    f"{executable}: no response to {request['method']} within "
-                    f"{timeout}s; stderr: {stderr_lines}"
-                )
-            if line is None:
-                fail(
-                    f"{executable}: closed stdout waiting for "
-                    f"{request['method']}; stderr: {stderr_lines}"
-                )
-            message = json.loads(line)
-            if "error" in message:
-                fail(f"{executable}: {request['method']} returned error: {message['error']}")
-            if message.get("id") != request["id"]:
-                fail(f"{executable}: expected id {request['id']}, got {message.get('id')}")
-            responses[request["id"]] = message["result"]
+            while True:
+                try:
+                    line = lines.get(timeout=timeout)
+                except queue.Empty:
+                    failure = (
+                        f"{executable}: no response to {request['method']} within "
+                        f"{timeout}s; {diagnostics()}"
+                    )
+                    break
+                if line is None:
+                    failure = (
+                        f"{executable}: closed stdout waiting for "
+                        f"{request['method']}; {diagnostics()}"
+                    )
+                    break
+                message = json.loads(line)
+                if message.get("id") != request["id"]:
+                    continue  # server-initiated notification; keep waiting
+                if "error" in message:
+                    failure = (
+                        f"{executable}: {request['method']} returned error: "
+                        f"{message['error']}"
+                    )
+                else:
+                    responses[request["id"]] = message["result"]
+                break
+            if failure:
+                break
     finally:
         try:
             proc.stdin.close()
@@ -157,7 +190,31 @@ def probe(executable, extra_call=None, timeout=60):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
+            if failure is None:
+                failure = (
+                    f"{executable}: did not exit within 10s of stdin closing; "
+                    f"{diagnostics()}"
+                )
+    if failure is None and proc.returncode != 0:
+        failure = f"{executable}: exited with code {proc.returncode}; {diagnostics()}"
+    if failure is not None:
+        fail(failure)
     return responses
+
+
+def check_probe(executable, initialize, tools_list, expect_version=None):
+    server_info = initialize.get("serverInfo") or {}
+    if server_info.get("name") != TOOL:
+        fail(f"{executable}: serverInfo.name is {server_info.get('name')!r}, expected {TOOL!r}")
+    if expect_version is not None and server_info.get("version") != expect_version:
+        fail(
+            f"{executable}: serverInfo.version is {server_info.get('version')!r}, "
+            f"expected {expect_version!r}"
+        )
+    tool_names = [tool.get("name") for tool in tools_list.get("tools", [])]
+    if tool_names != EXPECTED_TOOLS:
+        fail(f"{executable}: tools/list returned {tool_names}, expected {EXPECTED_TOOLS}")
+    return server_info
 
 
 # ------------------------------------------------------------------ png
@@ -194,8 +251,8 @@ def resize_png_512(data):
     """Return the icon as a 512x512 PNG (the size mcpb validate asks for).
 
     Minimal stdlib-only decoder/encoder for 8-bit non-interlaced PNGs
-    (gray, gray+alpha, RGB, RGBA); anything else is returned unchanged
-    with a warning, accepting the validator's icon-size warning.
+    (gray, gray+alpha, RGB, RGBA); anything else fails, since the
+    manifest declares 512x512 and verify_bundle asserts it.
     """
     width, height = png_size(data)
     if (width, height) == (512, 512):
@@ -210,12 +267,10 @@ def resize_png_512(data):
     bit_depth, color_type, _, _, interlace = ihdr[8], ihdr[9], ihdr[10], ihdr[11], ihdr[12]
     channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
     if bit_depth != 8 or channels is None or interlace != 0:
-        print(
-            f"warning: icon PNG (bit depth {bit_depth}, color type {color_type}, "
-            f"interlace {interlace}) not resized to 512x512",
-            file=sys.stderr,
+        fail(
+            f"icon PNG (bit depth {bit_depth}, color type {color_type}, "
+            f"interlace {interlace}) cannot be resized to 512x512"
         )
-        return data
 
     raw = zlib.decompress(idat)
     stride = width * channels
@@ -299,8 +354,16 @@ def cmd_install_cli(args):
             f"{MCPB_CLI_PACKAGE}.{MCPB_CLI_VERSION}.nupkg"
         )
         print(f"Downloading {url}", flush=True)
-        with urllib.request.urlopen(url) as response:
-            data = response.read()
+        data = None
+        for attempt in range(1, 4):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    data = response.read()
+                break
+            except (OSError, http.client.HTTPException) as error:
+                if attempt == 3:
+                    fail(f"downloading {url} failed after 3 attempts: {error}")
+                print(f"attempt {attempt} failed ({error}); retrying", flush=True)
         digest = hashlib.sha256(data).hexdigest()
         if digest != MCPB_CLI_SHA256:
             fail(
@@ -331,6 +394,13 @@ def cmd_install_cli(args):
     exe = tool_path / ("mcpb.exe" if os.name == "nt" else "mcpb")
     if not exe.is_file():
         fail(f"mcpb CLI not found after install: {exe}")
+    env = dict(os.environ, DOTNET_ROLL_FORWARD="LatestMajor")
+    version = subprocess.run(
+        [str(exe), "--version"], check=True, capture_output=True, text=True,
+        encoding="utf-8", env=env,
+    ).stdout.strip()
+    if version != MCPB_CLI_VERSION_STRING:
+        fail(f"mcpb CLI --version is {version!r}, expected {MCPB_CLI_VERSION_STRING!r}")
     print(f"Installed mcpb CLI {MCPB_CLI_VERSION} at {exe}")
 
 
@@ -354,13 +424,13 @@ def extract_tool(nupkg, rid, destination):
 def manifest_for(rid, version, server_json, initialize, tools_list):
     exe = exe_name(rid)
     description = f"{server_json['description']} {FALLBACK}"
-    long_description = initialize.get("instructions", server_json["description"])
+    long_description = initialize.get("instructions") or server_json["description"]
     long_description = f"{long_description}\n\n{FALLBACK}"
     return {
         "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/dist/mcpb-manifest-v0.3.schema.json",
         "manifest_version": "0.3",
         "name": initialize["serverInfo"]["name"],
-        "display_name": initialize["serverInfo"].get("title", TOOL),
+        "display_name": initialize["serverInfo"].get("title") or TOOL,
         "version": version,
         "description": description,
         "long_description": long_description,
@@ -393,7 +463,7 @@ def manifest_for(rid, version, server_json, initialize, tools_list):
 
 
 
-def fix_bundle_modes(bundle, rid):
+def fix_bundle_modes(bundle):
     """Restore executable bits that mcpb pack drops.
 
     The .NET mcpb CLI writes every zip entry as 0644 (its ZipArchive
@@ -411,24 +481,34 @@ def fix_bundle_modes(bundle, rid):
             fixed = zipfile.ZipInfo(info.filename, date_time=info.date_time)
             fixed.compress_type = info.compress_type
             fixed.create_system = 3
-            mode = 0o100755 if info.filename.startswith("server/") else (info.external_attr >> 16 or 0o100644)
+            if info.is_dir():
+                mode = 0o040755
+            elif info.filename.startswith("server/"):
+                mode = 0o100755
+            else:
+                mode = 0o100644
             fixed.external_attr = mode << 16
             archive.writestr(fixed, data)
     tmp.replace(bundle)
 
 
-def verify_bundle(bundle, rid, manifest):
+def verify_bundle(bundle, rid, manifest, mcpb_cli):
     exe = exe_name(rid)
     lib = LIBRARIES[rid]
     required = {"manifest.json", "icon.png", "LICENSE", f"server/{exe}", f"server/{lib}"}
     with zipfile.ZipFile(bundle) as archive:
-        infos = {info.filename: info for info in archive.infolist()}
-        missing = required - set(infos)
-        if missing:
-            fail(f"{bundle}: missing bundle entries: {sorted(missing)}")
+        infolist = archive.infolist()
+        infos = {info.filename: info for info in infolist}
+        if set(infos) != required or len(infolist) != len(required):
+            fail(
+                f"{bundle}: bundle entries {sorted(infos)} do not match "
+                f"expected {sorted(required)}"
+            )
         for name in required:
             if infos[name].file_size == 0:
                 fail(f"{bundle}: empty bundle entry: {name}")
+            if infos[name].create_system != 3:
+                fail(f"{bundle}: entry {name} is not a Unix zip entry")
         bundled_manifest = json.loads(archive.read("manifest.json"))
         if bundled_manifest != manifest:
             fail(f"{bundle}: bundled manifest.json differs from the staged manifest")
@@ -436,9 +516,14 @@ def verify_bundle(bundle, rid, manifest):
         if icon_size != (512, 512):
             fail(f"{bundle}: bundled icon is {icon_size[0]}x{icon_size[1]}, expected 512x512")
         if not rid.startswith("win-"):
-            mode = infos[f"server/{exe}"].external_attr >> 16
-            if not mode & 0o111:
-                fail(f"{bundle}: server/{exe} lost its executable bit in the bundle")
+            for name in (f"server/{exe}", f"server/{lib}"):
+                mode = infos[name].external_attr >> 16
+                if not mode & 0o111:
+                    fail(f"{bundle}: {name} lost its executable bit in the bundle")
+    # The zip was rewritten after packing; make sure the mcpb CLI
+    # still reads the rewritten bundle.
+    subprocess.run([mcpb_cli, "info", str(bundle)], check=True,
+                   capture_output=True, text=True, encoding="utf-8")
 
 
 def smoke_bundle(bundle, rid, manifest):
@@ -451,6 +536,8 @@ def smoke_bundle(bundle, rid, manifest):
         root = Path(tmp)
         with zipfile.ZipFile(bundle) as archive:
             for info in archive.infolist():
+                if info.is_dir():
+                    continue
                 target = root / info.filename
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(info.filename))
@@ -467,8 +554,15 @@ def smoke_bundle(bundle, rid, manifest):
         fail(f"{bundle}: actual initialize differs from the static response")
     if responses[2] != static["tools/list"]:
         fail(f"{bundle}: actual tools/list differs from the static response")
+    if responses[3].get("isError"):
+        fail(f"{bundle}: piet_parse smoke call returned isError")
     structured = responses[3].get("structuredContent") or {}
-    if structured.get("status") != "completed" or not structured.get("imageBase64"):
+    image = structured.get("imageBase64") or ""
+    try:
+        png = base64.b64decode(image, validate=True)
+    except ValueError:
+        png = b""
+    if structured.get("status") != "completed" or not png.startswith(b"\x89PNG\r\n\x1a\n"):
         fail(f"{bundle}: piet_parse smoke call did not render a PNG: {structured.get('status')}")
     print(f"Smoke OK: {bundle.name} (initialize/tools/list match static, piet_parse rendered)")
 
@@ -485,7 +579,7 @@ def cmd_build(args):
         fail(f"host RID {args.host_rid} must be one of the built RIDs: {rids}")
 
     if args.tag:
-        if not args.tag.startswith("v") or len(args.tag) == 1:
+        if not re.fullmatch(r"v[0-9][^/\s]*", args.tag):
             fail(f"release tag must look like v<version>, got: {args.tag}")
         tag = args.tag
         version = tag[1:]
@@ -500,6 +594,11 @@ def cmd_build(args):
         tag = f"v{version}"
 
     server_json = json.loads(Path(args.server_json).read_text(encoding="utf-8"))
+    if server_json.get("version") != version:
+        fail(
+            f"{args.server_json} version is {server_json.get('version')!r}, "
+            f"expected {version!r} (from tag {tag}); bump server.json with the release"
+        )
     icon = resize_png_512(Path(args.icon).read_bytes())
     license_text = Path(args.license).read_bytes()
 
@@ -517,14 +616,7 @@ def cmd_build(args):
         extract_tool(nupkg_for(args.host_rid), args.host_rid, host_dir)
         responses = probe(host_dir / exe_name(args.host_rid))
     initialize, tools_list = responses[1], responses[2]
-    server_info = initialize["serverInfo"]
-    if server_info["name"] != TOOL:
-        fail(f"serverInfo.name is {server_info['name']!r}, expected {TOOL!r}")
-    if server_info["version"] != version:
-        fail(
-            f"serverInfo.version is {server_info['version']!r}, expected {version!r} "
-            f"(from tag {tag})"
-        )
+    check_probe(exe_name(args.host_rid), initialize, tools_list, expect_version=version)
 
     bundles = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -553,8 +645,8 @@ def cmd_build(args):
             )
             if not bundle.is_file() or bundle.stat().st_size == 0:
                 fail(f"mcpb pack did not produce {bundle}")
-            fix_bundle_modes(bundle, rid)
-            verify_bundle(bundle, rid, manifest)
+            fix_bundle_modes(bundle)
+            verify_bundle(bundle, rid, manifest, args.mcpb_cli)
             bundles.append((rid, bundle, manifest))
             print(f"Packed {bundle} ({bundle.stat().st_size} bytes)")
 
@@ -569,7 +661,9 @@ def cmd_build(args):
 
 def cmd_inject_registry(args):
     server_json = json.loads(Path(args.server_json).read_text(encoding="utf-8"))
-    version = server_json["version"]
+    version = server_json.get("version")
+    if not version:
+        fail(f"{args.server_json} has no version")
     assets = json.loads(Path(args.assets_json).read_text(encoding="utf-8"))
     # Accept either a bare asset list or a GitHub release object.
     if isinstance(assets, dict):
@@ -587,11 +681,22 @@ def cmd_inject_registry(args):
                 "the .mcpb bundles must be uploaded before publishing to the MCP Registry"
             )
         url = asset.get("browser_download_url", "")
-        if not url.startswith("https://") or not url.endswith(f"/{name}"):
-            fail(f"unexpected download URL for {name}: {url!r}")
+        expected_url = (
+            f"https://github.com/Esolang-NET/Piet/releases/download/v{version}/{name}"
+        )
+        if url != expected_url:
+            fail(f"unexpected download URL for {name}: {url!r}, expected {expected_url!r}")
         local = assets_dir / name
-        if not local.is_file():
-            fail(f"downloaded asset not found: {local}")
+        if not local.is_file() or local.stat().st_size == 0:
+            fail(f"downloaded asset not found or empty: {local}")
+        with zipfile.ZipFile(local) as archive:
+            bundled = json.loads(archive.read("manifest.json"))
+        if bundled.get("name") != TOOL or bundled.get("version") != version:
+            fail(
+                f"{name}: bundled manifest name/version is "
+                f"{bundled.get('name')!r}/{bundled.get('version')!r}, "
+                f"expected {TOOL!r}/{version!r}"
+            )
         digest = hashlib.sha256(local.read_bytes()).hexdigest()
         packages.append(
             {
@@ -608,10 +713,45 @@ def cmd_inject_registry(args):
     if any(package.get("registryType") == "mcpb" for package in existing):
         fail(f"{args.server_json} already contains mcpb packages; refusing to duplicate them")
     server_json["packages"] = existing + packages
+    final = server_json["packages"]
+    if (
+        len(final) != 5
+        or sum(1 for pkg in final if pkg.get("registryType") == "nuget") != 1
+        or sum(1 for pkg in final if pkg.get("registryType") == "mcpb") != 4
+        or any(
+            not re.fullmatch(r"[0-9a-f]{64}", pkg.get("fileSha256", ""))
+            or pkg.get("version") != version
+            or (pkg.get("transport") or {}).get("type") != "stdio"
+            for pkg in final
+            if pkg.get("registryType") == "mcpb"
+        )
+    ):
+        fail("generated submission server.json does not carry 1 nuget + 4 mcpb packages")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(server_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {output} with {len(existing)} existing + {len(packages)} mcpb packages")
+
+
+def cmd_probe(args):
+    """Probe one executable (with libSkiaSharp beside it), e.g. the
+    win-x64 release build on its own runner."""
+    responses = probe(
+        args.executable,
+        extra_call=("piet_parse", {"source": "l_ C", "codelSize": 2}),
+    )
+    check_probe(args.executable, responses[1], responses[2],
+                expect_version=args.expect_version)
+    if responses[3].get("isError"):
+        fail(f"{args.executable}: piet_parse probe returned isError")
+    structured = responses[3].get("structuredContent") or {}
+    try:
+        png = base64.b64decode(structured.get("imageBase64") or "", validate=True)
+    except ValueError:
+        png = b""
+    if structured.get("status") != "completed" or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        fail(f"{args.executable}: piet_parse probe did not render a PNG")
+    print(f"Probe OK: {args.executable} (initialize/tools/list/piet_parse)")
 
 
 def main():
@@ -630,9 +770,12 @@ def main():
     build.add_argument("--tag", help="release tag (v<version>); derived from the host package if omitted")
     build.add_argument("--host-rid", default="linux-x64")
     build.add_argument("--rids", help="comma-separated RIDs (default: all four)")
-    build.add_argument("--icon", default="icon.png")
-    build.add_argument("--license", default="LICENSE")
-    build.add_argument("--server-json", default="Interpreter.Mcp/.mcp/server.json")
+    build.add_argument("--icon", default=str(REPO_ROOT / "icon.png"))
+    build.add_argument("--license", default=str(REPO_ROOT / "LICENSE"))
+    build.add_argument(
+        "--server-json",
+        default=str(REPO_ROOT / "Interpreter.Mcp" / ".mcp" / "server.json"),
+    )
     build.set_defaults(func=cmd_build)
 
     inject = subparsers.add_parser(
@@ -643,6 +786,13 @@ def main():
     inject.add_argument("--assets-json", required=True, help="GitHub release JSON (gh api .../releases/tags/<tag>)")
     inject.add_argument("--output", required=True)
     inject.set_defaults(func=cmd_inject_registry)
+
+    probe_parser = subparsers.add_parser(
+        "probe", help="probe one MCP executable (initialize/tools/list/piet_parse)"
+    )
+    probe_parser.add_argument("--executable", required=True)
+    probe_parser.add_argument("--expect-version")
+    probe_parser.set_defaults(func=cmd_probe)
 
     args = parser.parse_args()
     args.func(args)

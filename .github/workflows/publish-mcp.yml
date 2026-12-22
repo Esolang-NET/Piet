@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
   id-token: write # required for mcp-publisher login github-oidc
 
 concurrency:
@@ -71,16 +72,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          version=$(jq -r '.version' "$SERVER_JSON")
+          version=$(jq -r '.version // empty' "$SERVER_JSON")
+          if [ -z "$version" ]; then
+            echo "::error::server.json has no version" >&2
+            exit 1
+          fi
           tag="v${version}"
           mkdir -p artifacts/mcpb
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" > artifacts/release.json
-          # A missing bundle is reported by the injection step below
-          # with the expected asset name, so do not stop here if the
-          # pattern matches nothing.
-          gh release download "$tag" \
-            --pattern 'dotnet-piet-mcp-*.mcpb' \
-            --dir artifacts/mcpb || true
+          for rid in win-x64 linux-x64 osx-x64 osx-arm64; do
+            asset="dotnet-piet-mcp-${tag}-${rid}.mcpb"
+            if ! gh release download "$tag" --pattern "$asset" --dir artifacts/mcpb; then
+              echo "::error::Could not download ${asset} from the ${tag} GitHub Release. Run the release workflow for ${tag} first; the .mcpb assets must exist before publishing to the MCP Registry." >&2
+              exit 1
+            fi
+            # The digest registered below must be the attested
+            # release asset's, not whatever the mutable release URL
+            # serves now: verify the build-provenance attestation
+            # from release.yml before hashing (the injection step
+            # also checks the bundle manifest name/version).
+            gh attestation verify "artifacts/mcpb/${asset}" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          done
           python3 .github/scripts/mcpb_bundle.py inject-registry \
             --server-json "$SERVER_JSON" \
             --assets-dir artifacts/mcpb \

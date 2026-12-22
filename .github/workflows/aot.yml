@@ -118,13 +118,34 @@ jobs:
           set -euo pipefail
           python=$(command -v python || command -v python3)
           "$python" .github/scripts/mcpb_bundle.py install-cli \
-            --tool-path artifacts/mcpb-tools
+            --tool-path smoke-temp/mcpb-tools
           "$python" .github/scripts/mcpb_bundle.py build \
             --host-rid win-x64 \
             --rids win-x64 \
             --nupkg-dir artifacts \
-            --output-dir artifacts/mcpb \
-            --mcpb-cli artifacts/mcpb-tools/mcpb.exe
+            --output-dir smoke-temp/mcpb \
+            --mcpb-cli smoke-temp/mcpb-tools/mcpb.exe
+          rm -rf smoke-temp
+
+      # Exercise the linux-x64 bundle path on PR CI too: manifest
+      # generation, mcpb validate/pack, executable-bit fix, and the
+      # unpack smoke test proving libSkiaSharp.so loads from beside
+      # the executable (the release publish job runs the same path
+      # for all four RIDs).
+      - name: MCP bundle smoke test (Linux)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/mcpb_bundle.py install-cli \
+            --tool-path smoke-temp/mcpb-tools
+          python3 .github/scripts/mcpb_bundle.py build \
+            --host-rid linux-x64 \
+            --rids linux-x64 \
+            --nupkg-dir artifacts \
+            --output-dir smoke-temp/mcpb \
+            --mcpb-cli smoke-temp/mcpb-tools/mcpb
+          rm -rf smoke-temp
 
       - name: Upload Artifact (CI)
         uses: actions/upload-artifact@v7
