@@ -501,7 +501,7 @@ static class PietStateTokenJson
                 order.Add(node);
                 for (var i = node.Values.Count - 1; i >= 0; i--)
                 {
-                    if ((iterations++ & 0x3FF) == 0)
+                    if ((i & 0x3FF) == 0)
                         cancellationToken.ThrowIfCancellationRequested();
                     if (node.Values[i].IsStack)
                         pending.Push(node.Values[i].Stack!);
