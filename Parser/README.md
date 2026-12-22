@@ -10,9 +10,8 @@ This package loads Piet source images and normalizes them into an in-memory prog
 dotnet add package Esolang.Piet.Parser
 ```
 
-This installs the latest stable release (4.1.2); no
-`--prerelease` flag is needed. This document describes 4.1.2
-plus the features added after 4.1.2 (not yet released);
+This installs the latest stable release (4.2.0); no
+`--prerelease` flag is needed. This document describes 4.2.0;
 `PietColorTable`, `PietImageEncoder`, and
 `PietParser.TryGetImageDimensions` are new in 4.0.0 and are not
 available in 3.2.2 or earlier.
@@ -36,7 +35,7 @@ Console.WriteLine($"Top-left codel: {program[0, 0]}");
 ## API Surface
 
 - `PietParser.Parse(string path)` loads a Piet image file and returns a `PietProgram`; the format is selected from the file extension (`.appp`/`.txt2` parse as ascii-piet++).
-- `PietParser`, `AsciiPietParser`, and `AsciiPietPlusPlusParser` also accept `ReadOnlySpan<byte>` (added after 4.1.2): the ascii-piet / ascii-piet++ formats are parsed from the span in place, while GIF, PPM, and the SkiaSharp-decoded image formats are first copied to a `byte[]` for their array/stream-based decoders. `PietParser.TryGetImageDimensions(ReadOnlySpan<byte>, ...)` reads GIF and PNG (IHDR) headers in place and copies only for the other formats.
+- `PietParser`, `AsciiPietParser`, and `AsciiPietPlusPlusParser` also accept `ReadOnlySpan<byte>` (new in 4.2.0): the ascii-piet / ascii-piet++ formats are parsed from the span in place, while GIF, PPM, and the SkiaSharp-decoded image formats are first copied to a `byte[]` for their array/stream-based decoders. `PietParser.TryGetImageDimensions(ReadOnlySpan<byte>, ...)` reads GIF and PNG (IHDR) headers in place and copies only for the other formats.
 - `AsciiPietParser` / `AsciiPietPlusPlusParser` parse ascii-piet / ascii-piet++ byte arrays directly, and `AsciiPietFormatter` / `AsciiPietPlusPlusFormatter` format a `PietProgram` back to text.
 - `LanguageType` (`Piet` / `PietPlusPlus`) names the language variant; parsing does not select the execution language, so pass `LanguageType.PietPlusPlus` to `Esolang.Piet.Processor` when running a Piet++ program.
 - `PietProgram` exposes `Width`, `Height`, `Codels`, and an indexer for coordinate access.

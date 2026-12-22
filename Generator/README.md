@@ -8,9 +8,8 @@ Piet source generator for .NET.
 dotnet add package Esolang.Piet.Generator
 ```
 
-This installs the latest stable release (4.1.2); no
-`--prerelease` flag is needed. This document describes 4.1.2
-plus the features added after 4.1.2 (not yet released);
+This installs the latest stable release (4.2.0); no
+`--prerelease` flag is needed. This document describes 4.2.0;
 the generated-runtime scope notes below are new in 4.0.0 and do
 not apply to 3.2.2 or earlier.
 

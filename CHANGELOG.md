@@ -6,6 +6,12 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-23
+
+### Changed
+
+- Version set to `4.2.0`, aligned with the shared Abstractions 4.2.0 release. Updated `Esolang.Generator.Abstractions`, `Esolang.Interpreter.Abstractions`, and `Esolang.Processor.Abstractions` dependencies to `4.2.0`.
+
 ### Added
 
 - `Esolang.Piet.Parser`: `ReadOnlySpan<byte>` overloads for all ten byte-array entry points (`PietParser.TryParse` / `Parse` / `TryGetImageDimensions` / the `LanguageType` `TryParse`, and `AsciiPietParser` / `AsciiPietPlusPlusParser` `LooksLike*` / `Parse` / `TryParse`), so a slice of a larger buffer can be parsed without first copying it to its own array. The ascii-piet / ascii-piet++ formats are scanned and decoded from the span in place, and `TryGetImageDimensions` reads GIF and PNG (IHDR) headers in place; GIF, PPM, and the SkiaSharp-decoded image formats are still copied to a `byte[]` internally, because those decoders take arrays or streams, and the XML documentation says so at each overload. A `byte[]` argument still binds to the existing `byte[]` overload (exact match beats the implicit span conversion), so existing call sites are unambiguous and unchanged; passing `null` to the ascii parsers' `byte[]` overloads now throws `ArgumentNullException` instead of `NullReferenceException`. On netstandard2.0, where `ReadOnlySpan<byte>` comes from the `System.Memory` package, the Parser now references that package explicitly instead of relying on SkiaSharp's transitive dependency to supply the public API type.
@@ -22,7 +28,7 @@ The format is based on Keep a Changelog.
 ### Fixed
 
 - `Esolang.Piet.Generator`: the `PietImage` conversion targets now follow the Brainfuck generator's hardened shape. Item preparation runs on every build, so the generated `AdditionalFiles` are always registered for compilation and editorconfig generation even when the conversion itself is skipped as up-to-date (previously an up-to-date skip dropped them and the generator could report `PT0005`, image not found, on incremental builds). Same-named images in different directories no longer overwrite each other in the intermediate directory (the relative directory is kept, with `..` segments and drive-letter colons neutralized so the output cannot escape it), the default logical path falls back to the item's `Link` metadata before the bare file name, a read-only intermediate file no longer fails the overwrite, the intermediate files are registered in `FileWrites` so Clean removes them, `PietImage` items are registered as IDE up-to-date-check inputs, directories are created explicitly, and the separators the targets add are forward slashes. Editing `CodelSize` / `Language` / `PietLogicalPath` metadata in the project file (or an imported props/targets file) also re-runs the conversion, because the project files are conversion inputs; unchanged output is not rewritten, so an unrelated project edit does not force a recompile. The `AnalyzerReleases.Shipped.md` / `AnalyzerReleases.Unshipped.md` files are now registered as `AdditionalFiles` in the Generator project, as in the other Esolang-NET generators, so the Roslyn release-tracking analyzers actually see them.
-- Documentation: the Generator README no longer claims the `Task<string>` form returns `Task.FromResult(output)`; the generated method is `async` and awaits the asynchronous execution core. The package READMEs now describe themselves as covering 4.1.2 plus the features added after 4.1.2 (not yet released), matching the Funge wording, instead of claiming to describe 4.1.2 while documenting unreleased features.
+- Documentation: the Generator README no longer claims the `Task<string>` form returns `Task.FromResult(output)`; the generated method is `async` and awaits the asynchronous execution core. The package READMEs now describe 4.2.0; during development they described themselves as covering 4.1.2 plus the features added after 4.1.2 (not yet released), matching the Funge wording, instead of claiming to describe 4.1.2 while documenting unreleased features.
 - CI: PR CI now asserts that the `.snupkg` symbol packages are actually produced (Parser/Processor in the pack job, both tools for every RID/`any` in the Native AOT job), and probes the osx-x64, osx-arm64, and portable `any` MCP executables with `initialize` / `tools/list` / `piet_parse`, joining the win-x64 and linux-x64 bundle smoke tests so no packed MCP shape goes unlaunched. The medium-risk timing tests (infinite loop plus a wall-clock timeout) no longer assume 300 ms is enough to parse and take the first step on a starved runner: the state/resume assertions use a 2 s budget whose outcome does not race machine speed, and the remaining short-budget and cancel-during-execution tests document why their outcomes are speed-independent.
 
 ## [4.1.2] - 2026-12-22
@@ -319,7 +325,8 @@ CancellationToken)` signature change from `4.0.0-alpha.2`.
 - Initial repository structure for Piet support.
 - Parser, processor, and interpreter package skeletons.
 
-[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.1.2...HEAD
+[Unreleased]: https://github.com/Esolang-NET/Piet/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/Esolang-NET/Piet/compare/v4.1.2...v4.2.0
 [4.1.2]: https://github.com/Esolang-NET/Piet/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/Esolang-NET/Piet/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Esolang-NET/Piet/compare/v4.0.1...v4.1.0

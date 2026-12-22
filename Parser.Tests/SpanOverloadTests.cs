@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Esolang.Piet.Parser.Tests;
 
-// The ReadOnlySpan<byte> overloads added after 4.1.2 (10 in total:
+// The ReadOnlySpan<byte> overloads new in 4.2.0 (10 in total:
 // PietParser 4, AsciiPietParser 3, AsciiPietPlusPlusParser 3). A
 // byte[] argument still binds to the byte[] overload (exact match
 // beats the implicit span conversion), so existing call sites are
