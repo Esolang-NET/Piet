@@ -17,7 +17,19 @@ dnx dotnet-piet-mcp --yes
 ```
 
 These commands install or run the latest stable release (4.1.1); no
-`--prerelease` flag is needed. This document describes 4.1.1;
+`--prerelease` flag is needed.
+
+GitHub Releases also carry MCP Bundles (`.mcpb`) for MCP clients
+that install servers from bundles:
+`dotnet-piet-mcp-<tag>-<rid>.mcpb` for win-x64, linux-x64,
+osx-x64, and osx-arm64, each holding the Native AOT executable
+with the `libSkiaSharp` it needs beside it. The bundles are
+unsigned and are covered by the same build provenance attestation
+as the other release assets, and the MCP Registry entry lists them
+alongside the NuGet package. On a platform or architecture
+without a bundle, use `dnx dotnet-piet-mcp` instead.
+
+This document describes 4.1.1;
 `piet_step`, `piet_parse`, and state tokens are new in 4.0.0
 and are not available in 3.2.2 or earlier (which only had
 `piet_run`).

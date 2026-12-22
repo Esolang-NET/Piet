@@ -74,6 +74,36 @@ jobs:
           dotnet pack Interpreter/Esolang.Piet.Interpreter.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
           dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -r ${{ matrix.rid }} -c Release -o artifacts/ -p:ContinuousIntegrationBuild=true
 
+      # The .mcpb bundles are packed in the publish job on Linux,
+      # where the Windows executable cannot run; probe the win-x64
+      # MCP binary here instead (with libSkiaSharp.dll beside it, as
+      # in the bundle) so a broken Windows build fails before
+      # anything is staged.
+      - name: Smoke test Windows MCP executable
+        if: matrix.rid == 'win-x64'
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          if [[ ! "$tag" =~ ^v[0-9][^/[:space:]]*$ ]]; then
+            echo "::error::Release tag must look like v<version>, got: $tag" >&2
+            exit 1
+          fi
+          shopt -s nullglob
+          pkgs=(artifacts/dotnet-piet-mcp.win-x64.*.nupkg)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one dotnet-piet-mcp.win-x64.*.nupkg, found ${#pkgs[@]}: ${pkgs[*]:-none}" >&2
+            exit 1
+          fi
+          python=$(command -v python || command -v python3)
+          "$python" -c "import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); z.extract('tools/any/win-x64/dotnet-piet-mcp.exe', 'smoke-temp'); z.extract('tools/any/win-x64/libSkiaSharp.dll', 'smoke-temp')" "${pkgs[0]}"
+          "$python" .github/scripts/mcpb_bundle.py probe \
+            --executable smoke-temp/tools/any/win-x64/dotnet-piet-mcp.exe \
+            --expect-version "${tag#v}"
+          rm -rf smoke-temp
+
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4
         with:
@@ -172,6 +202,33 @@ jobs:
           done
           ls -l artifacts/executables
 
+      # MCP Bundles (.mcpb) for dotnet-piet-mcp, one per RID, built
+      # from the same RID tool packages as the standalone zips: the
+      # Native AOT executable plus libSkiaSharp beside it under
+      # server/, a generated manifest.json (static initialize /
+      # tools/list responses captured from the linux-x64 executable),
+      # the icon resized to 512x512, and LICENSE. The script
+      # validates and packs each bundle with the pinned mcpb CLI,
+      # restores the executable bits mcpb pack drops, and smoke-tests
+      # the linux-x64 bundle (static responses match, and piet_parse
+      # renders a PNG through the bundled libSkiaSharp). Like the
+      # standalone zips, this runs before anything is published so a
+      # packaging failure stops the release before NuGet staging.
+      # The bundles are unsigned.
+      - name: Install mcpb CLI
+        run: python3 .github/scripts/mcpb_bundle.py install-cli --tool-path artifacts/mcpb-tools
+
+      - name: Package MCP bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/mcpb_bundle.py build \
+            --tag "$RELEASE_TAG" \
+            --nupkg-dir artifacts/aot \
+            --output-dir artifacts/mcpb \
+            --mcpb-cli artifacts/mcpb-tools/mcpb
+          ls -l artifacts/mcpb
+
       - name: Restore
         run: dotnet restore
 
@@ -211,6 +268,7 @@ jobs:
             artifacts/nuget/*.nupkg
             artifacts/nuget/*.snupkg
             artifacts/executables/*.zip
+            artifacts/mcpb/*.mcpb
 
       - name: NuGet login
         id: nuget-login
@@ -298,9 +356,21 @@ jobs:
           done
 
           exe_assets=(artifacts/executables/*.zip)
+          mcpb_assets=(artifacts/mcpb/*.mcpb)
 
-          # Order: standalone executable zips → native RID/pointer packages → library packages → any/portable package
-          upload_files=("${exe_assets[@]}" "${aot_others[@]}" "${lib_assets[@]}" "${aot_any[@]}")
+          # 2 tools x 4 RIDs of standalone zips, 4 MCP bundles
+          # (dotnet-piet-mcp only, one per RID).
+          if [ "${#exe_assets[@]}" -ne 8 ]; then
+            echo "::error::Expected 8 standalone executable zips, found ${#exe_assets[@]}" >&2
+            exit 1
+          fi
+          if [ "${#mcpb_assets[@]}" -ne 4 ]; then
+            echo "::error::Expected 4 MCP bundles, found ${#mcpb_assets[@]}" >&2
+            exit 1
+          fi
+
+          # Order: MCP bundles → standalone executable zips → native RID/pointer packages → library packages → any/portable package
+          upload_files=("${mcpb_assets[@]}" "${exe_assets[@]}" "${aot_others[@]}" "${lib_assets[@]}" "${aot_any[@]}")
 
           prerelease_flag=""
           if [[ "$tag" == *-* ]]; then

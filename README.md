@@ -101,7 +101,13 @@ dotnet tool install -g dotnet-piet-mcp
 ```
 
 These commands install the latest stable release (4.1.1); no
-`--prerelease` flag is needed.
+`--prerelease` flag is needed. GitHub Releases also carry
+standalone Native AOT executable zips and, for `dotnet-piet-mcp`,
+MCP Bundles (`.mcpb`, one per RID: win-x64, linux-x64, osx-x64,
+osx-arm64) for MCP clients that install servers from bundles;
+see the [dotnet-piet-mcp README](./Interpreter.Mcp/README.md#install).
+On a platform or architecture without a bundle, use
+`dnx dotnet-piet-mcp` instead.
 
 ## Choose Package
 
