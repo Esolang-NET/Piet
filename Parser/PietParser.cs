@@ -1,6 +1,6 @@
 using SkiaSharp;
 using System.IO.Compression;
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
 using System.Diagnostics.CodeAnalysis;
 #endif
 
@@ -26,7 +26,7 @@ public static class PietParser
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when parsing succeeded.</returns>
     public static bool TryParse(byte[] bytes, string ext, int codelSize,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -52,6 +52,39 @@ public static class PietParser
         return false;
 
     }
+
+    /// <summary>
+    /// Attempts to load a Piet program from raw bytes with a
+    /// specified extension; the <see cref="ReadOnlySpan{T}"/>
+    /// counterpart of
+    /// <see cref="TryParse(byte[], string, int, out PietProgram, CancellationToken)"/>.
+    /// The ascii-piet / ascii-piet++ extensions are parsed from the
+    /// span in place. Every other format (GIF, PPM, and the image
+    /// formats decoded through SkiaSharp) is first copied to a
+    /// <see cref="byte"/> array, because those decoders take arrays
+    /// or streams; the copy is the only extra allocation.
+    /// </summary>
+    /// <param name="bytes">The bytes containing the source data.</param>
+    /// <param name="ext">The file extension indicating the source format.</param>
+    /// <param name="codelSize">The size of each codel in pixels.</param>
+    /// <param name="program">The parsed program when successful.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when parsing succeeded.</returns>
+    public static bool TryParse(ReadOnlySpan<byte> bytes, string ext, int codelSize,
+#if !NETSTANDARD2_0
+    [NotNullWhen(true)]
+#endif
+    out PietProgram program,
+    CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ext is ".appp" or ".txt2")
+            return AsciiPietPlusPlusParser.TryParse(bytes, codelSize, out program, cancellationToken);
+        if (ext is ".txt" or ".ap" or ".ascii-piet")
+            return AsciiPietParser.TryParse(bytes, codelSize, out program, cancellationToken);
+        return TryParse(bytes.ToArray(), ext, codelSize, out program, cancellationToken);
+    }
+
     /// <summary>
     /// Loads a Piet program from raw image bytes with a specified extension.
     /// Supports .txt/.ap/.ascii-piet (ascii-piet), .appp/.txt2
@@ -88,8 +121,34 @@ public static class PietParser
         throw new ArgumentException($"not supported image format: {ext}");
     }
 
+    /// <summary>
+    /// Loads a Piet program from raw bytes with a specified
+    /// extension; the <see cref="ReadOnlySpan{T}"/> counterpart of
+    /// <see cref="Parse(byte[], string, int, CancellationToken)"/>.
+    /// The ascii-piet / ascii-piet++ extensions are parsed from the
+    /// span in place. Every other format (GIF, PPM, and the image
+    /// formats decoded through SkiaSharp) is first copied to a
+    /// <see cref="byte"/> array, because those decoders take arrays
+    /// or streams; the copy is the only extra allocation.
+    /// </summary>
+    /// <param name="bytes">The bytes containing the image data.</param>
+    /// <param name="ext">The file extension indicating the image format.</param>
+    /// <param name="codelSize">The size of each codel in pixels.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A PietProgram instance representing the parsed image.</returns>
+    /// <exception cref="ArgumentException">The extension is not a supported image format.</exception>
+    public static PietProgram Parse(ReadOnlySpan<byte> bytes, string ext, int codelSize = 1, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ext is ".appp" or ".txt2")
+            return AsciiPietPlusPlusParser.Parse(bytes, codelSize, cancellationToken);
+        if (ext is ".txt" or ".ap" or ".ascii-piet")
+            return AsciiPietParser.Parse(bytes, codelSize, cancellationToken);
+        return Parse(bytes.ToArray(), ext, codelSize, cancellationToken);
+    }
+
     internal static bool TryParseInternal(byte[] bytes, int codelSize,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -139,6 +198,16 @@ public static class PietParser
     public static bool TryGetImageDimensions(
         byte[] bytes, out int width, out int height)
     {
+        if (TryGetImageDimensionsCore(bytes, out width, out height))
+            return true;
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    static bool TryGetImageDimensionsCore(
+        byte[] bytes, out int width, out int height)
+    {
         width = 0;
         height = 0;
         if (bytes is null || bytes.Length == 0)
@@ -147,9 +216,13 @@ public static class PietParser
         {
             if (bytes.Length < 10)
                 return false;
-            width = bytes[6] | bytes[7] << 8;
-            height = bytes[8] | bytes[9] << 8;
-            return width > 0 && height > 0;
+            var gifWidth = bytes[6] | bytes[7] << 8;
+            var gifHeight = bytes[8] | bytes[9] << 8;
+            if (gifWidth <= 0 || gifHeight <= 0)
+                return false;
+            width = gifWidth;
+            height = gifHeight;
+            return true;
         }
         if (NetpbmPpmParser.TryReadDimensions(bytes, out width, out height))
             return true;
@@ -177,6 +250,63 @@ public static class PietParser
             return width > 0 && height > 0;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Reads the pixel dimensions of an image from its header,
+    /// without decoding the pixels; the <see cref="ReadOnlySpan{T}"/>
+    /// counterpart of
+    /// <see cref="TryGetImageDimensions(byte[], out int, out int)"/>.
+    /// GIF and PNG (IHDR) headers are read from the span in place.
+    /// Other formats (Netpbm PPM P3 and the SkiaSharp-decoded image
+    /// formats) are first copied to a <see cref="byte"/> array,
+    /// because those readers take arrays or streams.
+    /// </summary>
+    /// <param name="bytes">The bytes containing the image data.</param>
+    /// <param name="width">The image width in pixels when successful.</param>
+    /// <param name="height">The image height in pixels when successful.</param>
+    /// <returns><see langword="true"/> when a recognizable image header was found.</returns>
+    public static bool TryGetImageDimensions(
+        ReadOnlySpan<byte> bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (bytes.Length == 0)
+            return false;
+        if (bytes.Length >= 6
+            && bytes[0] == (byte)'G' && bytes[1] == (byte)'I'
+            && bytes[2] == (byte)'F' && bytes[3] == (byte)'8'
+            && (bytes[4] == (byte)'7' || bytes[4] == (byte)'9')
+            && bytes[5] == (byte)'a')
+        {
+            if (bytes.Length < 10)
+                return false;
+            var gifWidth = bytes[6] | bytes[7] << 8;
+            var gifHeight = bytes[8] | bytes[9] << 8;
+            if (gifWidth <= 0 || gifHeight <= 0)
+                return false;
+            width = gifWidth;
+            height = gifHeight;
+            return true;
+        }
+        if (bytes.Length >= 24
+            && bytes[0] == 0x89 && bytes[1] == 0x50
+            && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A
+            && bytes[6] == 0x1A && bytes[7] == 0x0A
+            && ReadInt32BE(bytes, 8) == 13
+            && bytes[12] == (byte)'I' && bytes[13] == (byte)'H'
+            && bytes[14] == (byte)'D' && bytes[15] == (byte)'R')
+        {
+            var pngWidth = ReadInt32BE(bytes, 16);
+            var pngHeight = ReadInt32BE(bytes, 20);
+            if (pngWidth <= 0 || pngHeight <= 0)
+                return false;
+            width = pngWidth;
+            height = pngHeight;
+            return true;
+        }
+        return TryGetImageDimensions(bytes.ToArray(), out width, out height);
     }
 
     static byte[] ReadAllBytes(string path, CancellationToken cancellationToken = default)
@@ -208,7 +338,7 @@ public static class PietParser
     }
 
     static bool TryParseFallbackPng(byte[] pngBytes, int codelSize,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -248,7 +378,7 @@ public static class PietParser
     }
 
     static bool TryDecodePng(byte[] pngBytes, out int width, out int height,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out byte[] bytes,
@@ -389,6 +519,9 @@ public static class PietParser
         return null;
     }
 
+    static int ReadInt32BE(ReadOnlySpan<byte> data, int pos) =>
+        data[pos] << 24 | data[pos + 1] << 16 | data[pos + 2] << 8 | data[pos + 3];
+
     static int ReadInt32BE(byte[] data, int pos) =>
         (data[pos] << 24) | (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3];
 
@@ -440,7 +573,7 @@ public static class PietParser
     /// Parses a Piet program from raw image bytes, selecting the parser based on the specified language variant.
     /// </summary>
     public static bool TryParse(byte[] bytes, string ext, int codelSize, LanguageType language,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -464,8 +597,34 @@ public static class PietParser
         return TryParse(bytes, ext, codelSize, out program, cancellationToken);
     }
 
+    /// <summary>
+    /// Parses a Piet program from raw bytes, selecting the parser
+    /// based on the specified language variant; the
+    /// <see cref="ReadOnlySpan{T}"/> counterpart of
+    /// <see cref="TryParse(byte[], string, int, LanguageType, out PietProgram, CancellationToken)"/>.
+    /// The ascii-piet / ascii-piet++ extensions are parsed from the
+    /// span in place; every other format is first copied to a
+    /// <see cref="byte"/> array for the array/stream-based decoders.
+    /// </summary>
+    public static bool TryParse(ReadOnlySpan<byte> bytes, string ext, int codelSize, LanguageType language,
+#if !NETSTANDARD2_0
+    [NotNullWhen(true)]
+#endif
+    out PietProgram program,
+    CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (language == LanguageType.PietPlusPlus
+            && ext is ".txt2" or ".appp")
+            return AsciiPietPlusPlusParser.TryParse(bytes, codelSize, out program, cancellationToken);
+        if (language != LanguageType.PietPlusPlus
+            && ext is ".txt" or ".ap" or ".ascii-piet")
+            return AsciiPietParser.TryParse(bytes, codelSize, out program, cancellationToken);
+        return TryParse(bytes.ToArray(), ext, codelSize, language, out program, cancellationToken);
+    }
+
     internal static bool TryParseInternalPietPlusPlus(byte[] bytes, int codelSize,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -526,7 +685,7 @@ public static class PietParser
     }
 
     static bool TryParsePpm(byte[] bytes, int codelSize, Func<byte, byte, byte, PietColor> normalizeColor,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,
@@ -549,7 +708,7 @@ public static class PietParser
     }
 
     static bool TryParseGif(byte[] bytes, int codelSize, Func<byte, byte, byte, PietColor> normalizeColor,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
     [NotNullWhen(true)]
 #endif
     out PietProgram program,

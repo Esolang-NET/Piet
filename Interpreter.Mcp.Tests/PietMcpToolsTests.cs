@@ -145,7 +145,9 @@ public class PietMcpToolsTests
     [Test]
     public async Task RunAsync_InfiniteLoop_TimesOut()
     {
-        // 2x2 color ring: the interpreter circulates forever.
+        // 2x2 color ring: the interpreter circulates forever, so
+        // the timeout status is guaranteed at any budget (the step
+        // cap cannot be reached first); no speed assumption.
         var result = await PietMcpTools.RunAsync(
             "lNkJ", timeoutMs: 300, maxSteps: PietMcpTools.MaxStepsCap);
 
@@ -494,7 +496,10 @@ public class PietMcpToolsTests
         var run = PietMcpTools.RunAsync(
             "lNkJ", timeoutMs: 30_000, maxSteps: PietMcpTools.MaxStepsCap,
             cancellationToken: cancellation.Token);
-        await Task.Delay(300);
+        // The delay length cannot change the outcome: cancelling
+        // before the first step throws the same
+        // OperationCanceledException as cancelling mid-loop.
+        await Task.Delay(50);
         await cancellation.CancelAsync();
 
         var cancelled = false;
@@ -775,8 +780,13 @@ public class PietMcpToolsTests
     [Test]
     public async Task StepAsync_InfiniteLoop_TimesOutWithState()
     {
+        // The budget only has to outlast parsing the 4-codel
+        // source and taking the first step; the loop itself never
+        // terminates, so the timeout outcome does not race the
+        // machine speed. 2s (not 300ms) keeps a starved CI runner
+        // from spending the whole budget before the first step.
         var result = await PietMcpTools.StepAsync(
-            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 300);
+            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 2_000);
 
         await Assert.That(result.Status).IsEqualTo("timeout");
         await Assert.That(result.Steps).IsGreaterThan(0);
@@ -1028,7 +1038,10 @@ public class PietMcpToolsTests
         var run = PietMcpTools.StepAsync(
             "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 30_000,
             cancellationToken: cancellation.Token);
-        await Task.Delay(300);
+        // The delay length cannot change the outcome: cancelling
+        // before the first step throws the same
+        // OperationCanceledException as cancelling mid-loop.
+        await Task.Delay(50);
         await cancellation.CancelAsync();
 
         var cancelled = false;

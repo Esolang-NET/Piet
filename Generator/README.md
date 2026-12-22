@@ -9,7 +9,8 @@ dotnet add package Esolang.Piet.Generator
 ```
 
 This installs the latest stable release (4.1.2); no
-`--prerelease` flag is needed. This document describes 4.1.2;
+`--prerelease` flag is needed. This document describes 4.1.2
+plus the features added after 4.1.2 (not yet released);
 the generated-runtime scope notes below are new in 4.0.0 and do
 not apply to 3.2.2 or earlier.
 
@@ -264,7 +265,11 @@ partial class PietSample
 }
 ```
 
-Returns `Task.FromResult(output)`.
+The generated method is `async`: it awaits the same asynchronous
+execution core as the `ValueTask<string>` form below and returns
+the collected output, so a `CancellationToken` parameter (when
+present) can interrupt a long-running program instead of the call
+blocking until completion.
 
 ### 4. Return as `ValueTask<string>`
 

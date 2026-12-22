@@ -11,7 +11,8 @@ dotnet tool install --global dotnet-piet
 ```
 
 This installs the latest stable release (4.1.2); no
-`--prerelease` flag is needed. This document describes 4.1.2;
+`--prerelease` flag is needed. This document describes 4.1.2
+plus the features added after 4.1.2 (not yet released);
 the `step` subcommand, state-token resume, and `--output-image`
 conversion are new in 4.0.0 and are not available in 3.2.2 or
 earlier.

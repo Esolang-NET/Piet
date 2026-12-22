@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_0
 using System.Text;
+#endif
 
 namespace Esolang.Piet.Parser;
 
@@ -68,6 +70,18 @@ public static class AsciiPietParser
     /// <returns><see langword="true"/> when every byte is in the ascii-piet character set.</returns>
     public static bool LooksLikeAsciiPiet(byte[] bytes, CancellationToken cancellationToken = default)
     {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return LooksLikeAsciiPiet(bytes.AsSpan(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Determines whether the given bytes appear to be an ascii-piet text file.
+    /// </summary>
+    /// <param name="bytes">The bytes to inspect; scanned in place, without copying.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when every byte is in the ascii-piet character set.</returns>
+    public static bool LooksLikeAsciiPiet(ReadOnlySpan<byte> bytes, CancellationToken cancellationToken = default)
+    {
         foreach (var b in bytes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -87,8 +101,34 @@ public static class AsciiPietParser
     /// <returns>A PietProgram instance representing the parsed ASCII-PIET text.</returns>
     public static PietProgram Parse(byte[] bytes, int codelSize = 1, CancellationToken cancellationToken = default)
     {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return Parse(bytes.AsSpan(), codelSize, cancellationToken);
+    }
+
+    /// <summary>
+    /// Loads a Piet program from ascii-piet text represented as bytes.
+    /// The bytes are decoded as ASCII text in place; no byte-array copy
+    /// is made (the decoded string is the only allocation of the input).
+    /// </summary>
+    /// <param name="bytes">The bytes containing the ASCII-PIET text.</param>
+    /// <param name="codelSize">The size of each codel in pixels.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A PietProgram instance representing the parsed ASCII-PIET text.</returns>
+    public static PietProgram Parse(ReadOnlySpan<byte> bytes, int codelSize = 1, CancellationToken cancellationToken = default)
+    {
         cancellationToken.ThrowIfCancellationRequested();
+#if !NETSTANDARD2_0
         var text = Encoding.ASCII.GetString(bytes);
+#else
+        // Encoding.GetString(ReadOnlySpan<byte>) is not in
+        // netstandard2.0; decode manually instead of copying the
+        // input to a byte[] first. Bytes above ASCII decode to '?',
+        // matching Encoding.ASCII's replacement fallback.
+        var chars = new char[bytes.Length];
+        for (var i = 0; i < bytes.Length; i++)
+            chars[i] = bytes[i] < 0x80 ? (char)bytes[i] : '?';
+        var text = new string(chars);
+#endif
         var lines = text.Replace("\r", "").Replace("\n", "");
         if (codelSize < 1)
             throw new ArgumentOutOfRangeException(nameof(codelSize), "codelSize is support 1 or over.");
@@ -106,10 +146,32 @@ public static class AsciiPietParser
     /// <param name="program">The resulting PietProgram instance if parsing is successful.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>True if parsing is successful; otherwise, false.</returns>
-    public static bool TryParse(byte[] bytes, int codelSize, out PietProgram program, CancellationToken cancellationToken = default)
+    public static bool TryParse(byte[] bytes, int codelSize,
+#if !NETSTANDARD2_0
+    [System.Diagnostics.CodeAnalysis.NotNullWhen(true)]
+#endif
+    out PietProgram program, CancellationToken cancellationToken = default)
+    {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return TryParse(bytes.AsSpan(), codelSize, out program, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to load a Piet program from ascii-piet text represented as bytes.
+    /// The bytes are decoded as ASCII text.
+    /// </summary>
+    /// <param name="bytes">The bytes containing the ASCII-PIET text.</param>
+    /// <param name="codelSize">The size of each codel in pixels.</param>
+    /// <param name="program">The resulting PietProgram instance if parsing is successful.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>True if parsing is successful; otherwise, false.</returns>
+    public static bool TryParse(ReadOnlySpan<byte> bytes, int codelSize,
+#if !NETSTANDARD2_0
+    [System.Diagnostics.CodeAnalysis.NotNullWhen(true)]
+#endif
+    out PietProgram program, CancellationToken cancellationToken = default)
     {
         program = default!;
-        if (bytes.Length < 0) return false;
         if (codelSize < 1) return false;
         try
         {

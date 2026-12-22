@@ -24,34 +24,110 @@
         var imagePath = LogicalPath;
         var lang = string.IsNullOrEmpty(Language) ? "Piet" : Language;
 
-        File.WriteAllText(
-          OutputFile,
+        // A previous build (or a source-control checkout of the
+        // intermediate directory) may have left the output
+        // read-only; clear the attribute instead of failing the
+        // overwrite, mirroring Copy's OverwriteReadOnlyFiles.
+        if (File.Exists(OutputFile))
+        {
+            var attributes = File.GetAttributes(OutputFile);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(
+                  OutputFile, attributes & ~FileAttributes.ReadOnly);
+            }
+        }
+
+        var content =
           "// PIET_IMAGE_PATH=" + imagePath + "\n" +
           "// PIET_CODEL_SIZE=" + CodelSize + "\n" +
           "// PIET_LANGUAGE=" + lang + "\n" +
-          base64);
+          base64;
+
+        // The project files are conversion inputs (so metadata
+        // edits re-run this task), but an unrelated project edit
+        // must not rewrite identical output and force a recompile
+        // through a fresh timestamp.
+        if (!File.Exists(OutputFile)
+            || File.ReadAllText(OutputFile) != content)
+        {
+            File.WriteAllText(OutputFile, content);
+        }
       ]]></Code>
     </Task>
   </UsingTask>
 
-  <Target Name="GeneratePietAdditionalFiles"
-          BeforeTargets="CoreCompile"
-          Condition="'@(PietImage)' != ''"
-          Inputs="@(PietImage)"
-          Outputs="@(PietImage -> '$(IntermediateOutputPath)PietGenerated\%(Filename)%(Extension).piet.txt')">
-    <MakeDir Directories="$(IntermediateOutputPath)PietGenerated" />
+  <!-- Let IDE fast up-to-date checks notice PietImage edits even
+       though the AdditionalFiles items are only created inside a
+       target. Registered from a target so the import order of
+       these targets relative to the PietImage items does not
+       matter, and without a Set so the inputs compare against the
+       project's main build output, which the generated code feeds
+       into. -->
+  <Target Name="_AddPietUpToDateCheckInputs"
+          BeforeTargets="CollectUpToDateCheckInputDesignTime"
+          Condition="'@(PietImage)' != ''">
+    <ItemGroup>
+      <UpToDateCheckInput Include="@(PietImage)" />
+    </ItemGroup>
+  </Target>
 
+  <!-- Item preparation runs on every build (no Inputs/Outputs) so
+       the AdditionalFiles items are always present for
+       editorconfig generation and compilation, even when the
+       conversion target below is skipped as up-to-date. Without
+       this, an up-to-date skip dropped the AdditionalFiles and
+       the generator reported the image as missing (PT0005) on
+       incremental builds. -->
+  <Target Name="_PreparePietAdditionalFiles"
+          BeforeTargets="GenerateMSBuildEditorConfigFileCore;CoreCompile"
+          Condition="'@(PietImage)' != ''">
     <ItemGroup>
       <_PietGeneratedFile Include="@(PietImage)">
-        <GeneratedPath>$(IntermediateOutputPath)PietGenerated\%(Filename)%(Extension).piet.txt</GeneratedPath>
-        <LogicalPath Condition="'%(PietImage.PietLogicalPath)' == ''">%(Filename)%(Extension)</LogicalPath>
+        <!-- Keep the relative directory so same-named images in
+             different directories do not overwrite each other in
+             the intermediate directory. -->
+        <PietRelativeDir>%(RelativeDir)</PietRelativeDir>
         <LogicalPath Condition="'%(PietImage.PietLogicalPath)' != ''">%(PietImage.PietLogicalPath)</LogicalPath>
+        <LogicalPath Condition="'%(PietImage.PietLogicalPath)' == '' and '%(PietImage.Link)' != ''">%(PietImage.Link)</LogicalPath>
+        <LogicalPath Condition="'%(PietImage.PietLogicalPath)' == '' and '%(PietImage.Link)' == ''">%(Filename)%(Extension)</LogicalPath>
         <CodelSize Condition="'%(PietImage.CodelSize)' == ''">1</CodelSize>
         <CodelSize Condition="'%(PietImage.CodelSize)' != ''">%(PietImage.CodelSize)</CodelSize>
         <Language Condition="'%(PietImage.Language)' == ''">Piet</Language>
         <Language Condition="'%(PietImage.Language)' != ''">%(PietImage.Language)</Language>
       </_PietGeneratedFile>
+      <!-- Neutralize '..' segments and drive-letter colons in the
+           relative directory only, so an image above the project
+           directory (or given by absolute path) cannot make the
+           conversion output escape the intermediate directory.
+           The intermediate path itself is never rewritten. -->
+      <_PietGeneratedFile Update="@(_PietGeneratedFile)"
+          Condition="$([System.String]::Copy('%(_PietGeneratedFile.PietRelativeDir)').Contains('..')) or $([System.String]::Copy('%(_PietGeneratedFile.PietRelativeDir)').Contains(':'))">
+        <PietRelativeDir>$([System.String]::Copy('%(_PietGeneratedFile.PietRelativeDir)').Replace('../','__/').Replace('..\','__\').Replace(':','_'))</PietRelativeDir>
+      </_PietGeneratedFile>
+      <_PietGeneratedFile Update="@(_PietGeneratedFile)">
+        <GeneratedPath>$(IntermediateOutputPath)PietGenerated/%(_PietGeneratedFile.PietRelativeDir)%(_PietGeneratedFile.Filename)%(_PietGeneratedFile.Extension).piet.txt</GeneratedPath>
+      </_PietGeneratedFile>
+      <AdditionalFiles Include="@(_PietGeneratedFile->'%(GeneratedPath)')" />
+      <!-- Register the intermediate files so Clean removes them. -->
+      <FileWrites Include="@(_PietGeneratedFile->'%(GeneratedPath)')" />
     </ItemGroup>
+  </Target>
+
+  <Target Name="GeneratePietAdditionalFiles"
+          BeforeTargets="GenerateMSBuildEditorConfigFileCore;CoreCompile"
+          DependsOnTargets="_PreparePietAdditionalFiles"
+          Condition="'@(PietImage)' != ''"
+          Inputs="@(_PietGeneratedFile);$(MSBuildAllProjects)"
+          Outputs="@(_PietGeneratedFile->'%(GeneratedPath)')">
+    <!-- Explicit directory creation (the conversion task also
+         creates it): the root plus one per relative subdirectory,
+         so same-named images in different directories land in
+         different places. The separators added here are forward
+         slashes; %(RelativeDir) keeps the host separator, which
+         MSBuild accepts on every OS. -->
+    <MakeDir Directories="$(IntermediateOutputPath)PietGenerated" />
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('%(_PietGeneratedFile.GeneratedPath)'))" />
 
     <PietConvertImageToAdditionalText
       InputFile="%(_PietGeneratedFile.FullPath)"
@@ -59,10 +135,6 @@
       LogicalPath="%(_PietGeneratedFile.LogicalPath)"
       CodelSize="%(_PietGeneratedFile.CodelSize)"
       Language="%(_PietGeneratedFile.Language)" />
-
-    <ItemGroup>
-      <AdditionalFiles Include="%(_PietGeneratedFile.GeneratedPath)" />
-    </ItemGroup>
   </Target>
 
   <Target Name="ExcludePietGeneratorNativeAnalyzers"
