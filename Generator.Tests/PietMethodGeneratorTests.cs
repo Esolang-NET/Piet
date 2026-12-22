@@ -5772,6 +5772,66 @@ public partial class Sample
         await Assert.That(generated).Contains("partial string Run");
     }
 
+    // LoggerUtilities carries each language's Trace log method only
+    // when a method of that language is generated: a Piet++-only
+    // compilation gets LogExecutingPlusPlus (distinct message/event
+    // id, since Piet++ op numbering differs from Piet's) and no
+    // Piet log method, and vice versa.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_LoggerUtilities_OnlyForGeneratedLanguage(CancellationToken CancellationToken)
+    {
+        const string pietPlusPlusSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod(
+                    "data:text/ascii-piet++,~|",
+                    language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                public partial string Run(
+                    Microsoft.Extensions.Logging.ILogger logger);
+            }
+            """;
+        var (diagnostics, generated, output) = RunCoverage(
+            pietPlusPlusSource, CancellationToken);
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(generated).Contains("LogExecutingPlusPlus");
+        await Assert.That(generated).Contains("Executing Piet++ command");
+        await Assert.That(generated).DoesNotContain("Executing Piet command");
+
+        var (pietDiagnostics, pietGenerated, pietOutput) = RunCoverage(
+            SampleSource(
+                "public partial string Run(Microsoft.Extensions.Logging.ILogger logger);"),
+            CancellationToken, ProgramPngText());
+        await AssertNoErrors(pietDiagnostics, pietOutput, CancellationToken);
+        await Assert.That(pietGenerated).Contains("Executing Piet command");
+        await Assert.That(pietGenerated).DoesNotContain("Piet++ command");
+
+        // Both languages in one compilation: both log methods.
+        const string mixedSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial string RunPiet(
+                    Microsoft.Extensions.Logging.ILogger logger);
+
+                [Esolang.Piet.GeneratePietMethod(
+                    "data:text/ascii-piet++,~|",
+                    language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                public partial string RunPietPlusPlus(
+                    Microsoft.Extensions.Logging.ILogger logger);
+            }
+            """;
+        var (mixedDiagnostics, mixedGenerated, mixedOutput) = RunCoverage(
+            mixedSource, CancellationToken, ProgramPngText());
+        await AssertNoErrors(mixedDiagnostics, mixedOutput, CancellationToken);
+        await Assert.That(mixedGenerated).Contains("Executing Piet command");
+        await Assert.That(mixedGenerated).Contains("Executing Piet++ command");
+    }
+
     [Test]
     [Timeout(Constant.Timeout)]
     public async Task Generator_PietPlusPlusIoProgram_NoRequiredInterfaceDiagnostics(CancellationToken CancellationToken)

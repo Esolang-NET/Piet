@@ -829,12 +829,16 @@ partial class MethodGenerator
         """);
 
         if ((features & GeneratorFeatures.UseLogging) != 0)
-            builder.AppendLine($$"""
-            
-            [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
-            {{GeneratedCodeAttributeSource}}
-            {{fileOrInternal}} static class LoggerUtilities
-            {
+        {
+            // Each language's log method is emitted only when a
+            // method of that language needs the runtime, so a
+            // Piet-only (or Piet++-only) compilation carries no
+            // dead logging code for the other language. The Piet++
+            // message and event id are distinct because its op
+            // numbering (0-31) differs from Piet's (0-17).
+            var pietLogging = (features & (GeneratorFeatures.Sync | GeneratorFeatures.Async
+                    | GeneratorFeatures.Enumerable | GeneratorFeatures.AsyncEnumerable)) != 0
+                ? """
                 private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, int, int, int, global::System.Exception?> ExecutingCommand =
                     global::Microsoft.Extensions.Logging.LoggerMessage.Define<int, int, int>(global::Microsoft.Extensions.Logging.LogLevel.Trace, 0, "Executing Piet command: op={Op}, value={Value}, index={Index}");
 
@@ -845,9 +849,35 @@ partial class MethodGenerator
                     if (logger is not global::Microsoft.Extensions.Logging.ILogger l || !l.IsEnabled(global::Microsoft.Extensions.Logging.LogLevel.Trace)) return;
                     ExecutingCommand(l, op, value, index, null);
                 }
+                """
+                : string.Empty;
+            var pietPlusPlusLogging = (features & (GeneratorFeatures.SyncPlusPlus | GeneratorFeatures.AsyncPlusPlus
+                    | GeneratorFeatures.EnumerablePlusPlus | GeneratorFeatures.AsyncEnumerablePlusPlus)) != 0
+                ? """
+                private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, int, int, int, global::System.Exception?> ExecutingPlusPlusCommand =
+                    global::Microsoft.Extensions.Logging.LoggerMessage.Define<int, int, int>(global::Microsoft.Extensions.Logging.LogLevel.Trace, 1, "Executing Piet++ command: op={Op}, value={Value}, index={Index}");
+
+                [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static void LogExecutingPlusPlus(global::Microsoft.Extensions.Logging.ILogger? logger, int op, int value, int index)
+                {
+                    if (logger is not global::Microsoft.Extensions.Logging.ILogger l || !l.IsEnabled(global::Microsoft.Extensions.Logging.LogLevel.Trace)) return;
+                    ExecutingPlusPlusCommand(l, op, value, index, null);
+                }
+                """
+                : string.Empty;
+            builder.AppendLine($$"""
+
+            [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
+            {{fileOrInternal}} static class LoggerUtilities
+            {
+            {{pietLogging}}
+            {{pietPlusPlusLogging}}
             }
 
         """);
+        }
         builder.AppendLine("""
         }
         """);
@@ -875,11 +905,17 @@ partial class MethodGenerator
         var needsAsyncEnumerable = (ppFeatures & GeneratorFeatures.AsyncEnumerablePlusPlus) != 0;
 
         var fileOrInternal = IsLanguageVersionAtLeastCSharp11(languageVersion) ? "file" : "internal";
-        // Piet++ runtime entrypoints accept (and ignore) the same
-        // logger/index arguments as the Piet runtime so generated
-        // call sites have one shape for both languages.
-        var withLoggingParameter = (features & GeneratorFeatures.UseLogging) != 0
+        // Piet++ runtime entrypoints accept the same logger/index
+        // arguments as the Piet runtime so generated call sites
+        // have one shape for both languages, and log each
+        // color-transition command at Trace like Piet does.
+        var enableLogging = (features & GeneratorFeatures.UseLogging) != 0;
+        var withLoggingParameter = enableLogging
             ? "global::Microsoft.Extensions.Logging.ILogger? logger = null,"
+            : string.Empty;
+        var useLoggingParameter = enableLogging ? "logger: logger," : string.Empty;
+        var callLogExecutingPlusPlus = enableLogging
+            ? "global::Esolang.Piet.__Generated.LoggerUtilities.LogExecutingPlusPlus(logger, cmd, blockCells.Count, index);"
             : string.Empty;
         builder.AppendLine($$"""
 
@@ -1036,14 +1072,17 @@ partial class MethodGenerator
                 private static void ExecuteCore(
                     byte[] codels, int width, int height,
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
-                    CancellationToken cancellationToken)
+                    {{withLoggingParameter}}
+                    int index = 0,
+                    CancellationToken cancellationToken = default)
                 {
                     int dp = 0, cc = 0, cx = 0, cy = 0;
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
                         var blockCells = FloodFill(codels, width, height, cx, cy);
                         bool moved = false;
@@ -1073,6 +1112,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 switch (cmd)
                                 {
                                     case 0: break;
@@ -1184,7 +1224,10 @@ partial class MethodGenerator
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
                     {{withLoggingParameter}}
                     int index = 0, CancellationToken cancellationToken = default)
-                    => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput, cancellationToken);
+                    => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput,
+                        {{useLoggingParameter}}
+                        index: index,
+                        cancellationToken: cancellationToken);
 
         """);
 
@@ -1199,7 +1242,10 @@ partial class MethodGenerator
                 {
                     var bytes = new List<byte>();
                     ExecuteCore(codels, width, height, readNumber, readChar,
-                        b => bytes.Add(b), cancellationToken);
+                        b => bytes.Add(b),
+                        {{useLoggingParameter}}
+                        index: index,
+                        cancellationToken: cancellationToken);
                     return bytes;
                 }
 
@@ -1220,8 +1266,9 @@ partial class MethodGenerator
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
                         var blockCells = FloodFill(codels, width, height, cx, cy);
                         bool moved = false;
@@ -1251,6 +1298,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 switch (cmd)
                                 {
                                     case 0: break;
@@ -1372,8 +1420,9 @@ partial class MethodGenerator
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
                         var blockCells = FloodFill(codels, width, height, cx, cy);
                         bool moved = false;
@@ -1403,6 +1452,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 byte? outByte = null;
                                 switch (cmd)
                                 {

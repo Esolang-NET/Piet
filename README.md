@@ -58,13 +58,13 @@ Processor/CLI/MCP surfaces: a compile-time-embedded program sits
 inside the application's own trust boundary, so generated methods
 have no step counting or step limit, no step events, no state
 capture or state tokens, and no resource limits, and their state
-is observable only through `ILogger` `Trace` logs (Piet color
-transitions only). For bounded execution, state inspection, or
+is observable only through `ILogger` `Trace` logs (Piet and
+Piet++ color transitions). For bounded execution, state inspection, or
 resuming from a state token, use `Esolang.Piet.Processor`,
 `dotnet-piet step`, or the MCP `piet_step`/`piet_run` tools. See
 [Generated runtime scope](./Generator/README.md#generated-runtime-scope)
-for the full list, including the output/cancellation semantic
-differences.
+for the full list, including the output semantic differences and
+the cancellation behavior.
 
 ### Generator Signatures
 

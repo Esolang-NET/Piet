@@ -458,7 +458,7 @@ The generator automatically detects and injects logging support if an `ILogger` 
 2. **Class Fields**: If no method parameter is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
 3. **Primary Constructor Parameters**: If no field is found, a primary constructor parameter of type `ILogger` or `ILogger<T>` is used, for instance methods only. A regular constructor parameter is not detected (it is out of scope in the method body); assign it to a field instead.
 
-When a logger is detected, the generated Piet code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged; the generated Piet++ runtime accepts and ignores the logger).
+When a logger is detected, the generated Piet and Piet++ code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged).
 
 **Example** (requires a reference to
 `Microsoft.Extensions.Logging.Abstractions`, directly or
@@ -498,7 +498,7 @@ at run time. The generated runtime therefore has:
   call; it cannot be observed, captured, or resumed from outside.
 - **No resource limits.** The stack and the output are unbounded,
   and a non-terminating program runs until it is cancelled (see
-  the cancellation difference below) or the process ends, exactly
+  the cancellation note below) or the process ends, exactly
   like any other loop in the application. To run a program under a
   step/time/output bound, or to inspect or resume its state, use
   `Esolang.Piet.Processor` (`PietContext`), `dotnet-piet step` (or
@@ -506,11 +506,12 @@ at run time. The generated runtime therefore has:
   `--max-output-bytes` limited form), or the MCP `piet_step` /
   `piet_run` tools instead.
 - **Logging as the only observation point.** With an `ILogger`
-  (see [Logger Support](#logger-support)), the generated Piet
-  runtime emits a `Trace` log for each color transition that
-  executes a command. White slides and transitions that execute no
-  command are not logged, and the generated Piet++ runtime accepts
-  the logger argument but emits no logs at all.
+  (see [Logger Support](#logger-support)), the generated Piet and
+  Piet++ runtimes emit a `Trace` log for each color transition
+  that executes a command (`Executing Piet command: op=...` /
+  `Executing Piet++ command: op=...`, with the block size as
+  `value`). White slides and transitions that execute no command
+  are not logged.
 
 The generated runtime also differs from `Esolang.Piet.Processor`
 in a few observable semantics:
@@ -532,12 +533,17 @@ in a few observable semantics:
   consumed lazily) while it runs; a non-terminating program never
   yields. The Piet enumerable form and both
   `IAsyncEnumerable<byte>` forms stream output as it is produced.
-- **Cancellation differs by language.** The generated Piet loops
+- **Cancellation throws.** The generated Piet and Piet++ loops
   check the `CancellationToken` on every iteration and throw
-  `OperationCanceledException` when it fires. The generated
-  Piet++ loops instead stop silently and return normally (with
-  whatever output was produced so far), so a cancelled Piet++
-  method is indistinguishable from one that terminated.
+  `OperationCanceledException` when it fires, including a token
+  that is already cancelled before the first command. Output
+  already written to a `TextWriter`/`PipeWriter` or already
+  yielded from a streaming enumerable form (Piet
+  `IEnumerable<byte>`, both `IAsyncEnumerable<byte>` forms) stays
+  observable;
+  buffered output (a `string` return, or the buffered Piet++
+  `IEnumerable<byte>` form) is discarded with the exception
+  instead of being returned as a partial result.
 
 ## Samples
 

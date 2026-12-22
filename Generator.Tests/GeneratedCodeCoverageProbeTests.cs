@@ -17,13 +17,27 @@ namespace Esolang.Piet.Generator.Tests;
 // text. Expectations below follow the generated runtime.
 public sealed class GeneratedCodeCoverageProbeTests
 {
-    sealed class ListLogger : ILogger
+    sealed class ListLogger(Action? onLog = null) : ILogger
     {
         public List<string> Logs { get; } = [];
+        public List<(LogLevel Level, EventId EventId)> LogMetadata { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Logs.Add(formatter(state, exception));
+        {
+            Logs.Add(formatter(state, exception));
+            LogMetadata.Add((logLevel, eventId));
+            onLog?.Invoke();
+        }
+    }
+
+    sealed class CancelOnWriteWriter(CancellationTokenSource source) : StringWriter
+    {
+        public override void Write(char value)
+        {
+            base.Write(value);
+            source.Cancel();
+        }
     }
 
     [Test]
@@ -105,9 +119,105 @@ public sealed class GeneratedCodeCoverageProbeTests
         var plusPlusLogger = new ListLogger();
         PietPlusPlusProbe.RunSyncWithLogger(writer, plusPlusLogger);
         await Assert.That(writer.ToString()).IsEqualTo("AA");
-        // The Piet++ runtime accepts the logger argument for a uniform
-        // call shape but does not log.
-        await Assert.That(plusPlusLogger.Logs).IsEmpty();
+        await Assert.That(plusPlusLogger.Logs).IsNotEmpty();
+        await Assert.That(plusPlusLogger.Logs)
+            .Contains(static log => log.Contains("Piet++"));
+        await Assert.That(plusPlusLogger.LogMetadata)
+            .Contains(static metadata =>
+                metadata.Level == LogLevel.Trace && metadata.EventId.Id == 1);
+    }
+
+    // Piet++ cancellation and logging mirror the Piet runtime: every
+    // loop iteration checks the token and throws
+    // OperationCanceledException (previously the Piet++ loops stopped
+    // silently and returned partial output as if the program had
+    // terminated), and a detected logger receives a Trace log per
+    // color-transition command (previously the logger was accepted
+    // and ignored).
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task PietPlusPlusProbe_CancellationAndLogging(CancellationToken cancellationToken)
+    {
+        using var canceledSource = new CancellationTokenSource();
+        await canceledSource.CancelAsync();
+        var canceled = canceledSource.Token;
+
+        await Assert.That(() => PietPlusPlusProbe.RunSyncWithCancellation(canceled))
+            .Throws<OperationCanceledException>();
+        await Assert.That(() => PietPlusPlusProbe.RunEnumerableWithCancellation(canceled).ToArray())
+            .Throws<OperationCanceledException>();
+        await Assert.That(async () => await PietPlusPlusProbe.RunAsync(canceled))
+            .Throws<OperationCanceledException>();
+        await Assert.That(async () =>
+            {
+                await foreach (var b in PietPlusPlusProbe.RunAsyncEnumerable("10\nA", canceled))
+                    _ = b;
+            })
+            .Throws<OperationCanceledException>();
+
+        var asyncLogger = new ListLogger();
+        await Assert.That(await PietPlusPlusProbe.RunAsyncWithLogger(asyncLogger, cancellationToken))
+            .IsEqualTo("AA");
+        await Assert.That(asyncLogger.Logs).IsNotEmpty();
+
+        var enumerableLogger = new ListLogger();
+        await Assert.That(Encoding.UTF8.GetString(
+                [.. PietPlusPlusProbe.RunEnumerableWithLogger(enumerableLogger)]))
+            .IsEqualTo("AA");
+        await Assert.That(enumerableLogger.Logs).IsNotEmpty();
+
+        var asyncEnumerableLogger = new ListLogger();
+        var asyncBytes = new List<byte>();
+        await foreach (var b in PietPlusPlusProbe.RunAsyncEnumerableWithLogger(
+            asyncEnumerableLogger, cancellationToken))
+            asyncBytes.Add(b);
+        await Assert.That(Encoding.UTF8.GetString([.. asyncBytes])).IsEqualTo("AA");
+        await Assert.That(asyncEnumerableLogger.Logs).IsNotEmpty();
+
+        // Cancelling mid-execution (here from the first log call)
+        // throws instead of returning the partial output as a normal
+        // result; output already written to the writer stays written.
+        using var midSource = new CancellationTokenSource();
+        var midWriter = new CancelOnWriteWriter(midSource);
+        var midLogger = new ListLogger();
+        await Assert.That(() => PietPlusPlusProbe.RunSyncWithLoggerAndCancellation(
+                midWriter, midLogger, midSource.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(midLogger.Logs).IsNotEmpty();
+        // Output written before cancellation stays written.
+        await Assert.That(midWriter.ToString()).IsEqualTo("A");
+
+        using var asyncMidSource = new CancellationTokenSource();
+        var asyncMidLogger = new ListLogger(() => asyncMidSource.Cancel());
+        await Assert.That(async () => await PietPlusPlusProbe.RunAsyncWithLogger(
+                asyncMidLogger, asyncMidSource.Token))
+            .Throws<OperationCanceledException>();
+
+        // Async-enumerable: bytes already yielded stay observed, then
+        // the next iteration throws instead of completing normally.
+        using var streamSource = new CancellationTokenSource();
+        var streamLogger = new ListLogger();
+        var streamBytes = new List<byte>();
+        await Assert.That(async () =>
+            {
+                await foreach (var b in PietPlusPlusProbe.RunAsyncEnumerableWithLogger(
+                    streamLogger, streamSource.Token))
+                {
+                    streamBytes.Add(b);
+                    streamSource.Cancel();
+                }
+            })
+            .Throws<OperationCanceledException>();
+        await Assert.That(Encoding.UTF8.GetString([.. streamBytes])).IsEqualTo("A");
+
+        // Buffered enumerable cancelled mid-run throws instead of
+        // returning the partial bytes.
+        using var bufferedSource = new CancellationTokenSource();
+        var bufferedLogger = new ListLogger(() => bufferedSource.Cancel());
+        await Assert.That(() => PietPlusPlusProbe
+                .RunEnumerableWithLoggerAndCancellation(bufferedLogger, bufferedSource.Token)
+                .ToArray())
+            .Throws<OperationCanceledException>();
     }
 
     [Test]
