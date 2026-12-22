@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- `Esolang.Piet.Generator`: a generic `GeneratePietMethod` method now generates an implementation, aligning Piet with the Brainfuck, Funge, and Whitespace generators. It previously reported `PT0003` (unsupported parameter type) for every generic method, whatever its constraints, and only the error stub repeated the type parameter list and constraint clauses. The generated implementation now repeats them too (including `class?`/nullable constraint annotations, type-parameter constraints such as `where T : U?`, keyword-named type parameters such as `@class`, type parameters named like the built-in constraint keywords (`@notnull`, named bare in the generated declaration where it resolves to the in-scope type parameter, and `@unmanaged`, which keeps its `@` as a contextual keyword), and `allows ref struct`), on generic and nested containing types as well. `PT0003` remains for genuinely unsupported parameter types, including a parameter whose type is a method type parameter, and an unsupported return type still reports `PT0002`; those error stubs keep repeating the type parameters and constraints so only the Piet diagnostic appears. Generated locals are now also allocated against the method's type parameter names, so a type parameter named like a generated local (`__pietBytes`) cannot collide with it (`CS0412`). A `ref` / `ref readonly` return of a supported type (`ref int`) now reports `PT0002` with a matching error stub, matching the Whitespace generator; the binder binds by return type alone, so it previously generated a body returning a value from a by-reference method (for a generic method this was masked by the old `PT0003` rejection).
+
 ## [4.1.2] - 2026-12-22
 
 ### Changed

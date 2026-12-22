@@ -127,8 +127,11 @@ public partial class MethodGenerator : IIncrementalGenerator
             }
             foreach (var parameter in methodSymbol.Parameters)
                 usedNames.Add(parameter.Name);
-            // Method type parameters need no allocation: generic
-            // methods are rejected (PT0003) before EmitBody runs.
+            // A generated local may not share a name with a method
+            // type parameter either (CS0412), so a type parameter
+            // named e.g. __pietBytes forces the suffixed fallback.
+            foreach (var typeParameter in methodSymbol.TypeParameters)
+                usedNames.Add(typeParameter.Name);
             foreach (var containingType in GetContainingTypeChain(methodSymbol.ContainingType))
             {
                 for (INamedTypeSymbol? type = containingType; type is not null; type = type.BaseType)
@@ -610,12 +613,23 @@ public partial class MethodGenerator : IIncrementalGenerator
             }
         }
 
-        if (methodSymbol.TypeParameters.Length > 0)
+        // The binder binds by return type alone, so a ref / ref
+        // readonly return of a supported type (ref int) would
+        // otherwise generate a body returning a value from a
+        // by-reference method. Reject it as an unsupported return
+        // type, matching the Whitespace generator.
+        if (methodSymbol.ReturnsByRef || methodSymbol.ReturnsByRefReadonly)
         {
+            // Name the by-reference return as written, so the
+            // diagnostic does not call a supported type (int)
+            // unsupported.
+            var returnTypeDisplayString =
+                (methodSymbol.ReturnsByRefReadonly ? "ref readonly " : "ref ")
+                + methodSymbol.ReturnType.ToDisplayString();
             context.ReportDiagnostic(Diagnostic.Create(
-                DiagnosticDescriptors.InvalidParameter,
+                DiagnosticDescriptors.InvalidReturnType,
                 methodSyntax.Identifier.GetLocation(),
-                methodSymbol.Name));
+                returnTypeDisplayString));
             return EmitErrorMethod(
                 methodSymbol,
                 declarationModifiers,
@@ -624,8 +638,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 projectDirectory,
                 codelSize,
                 null,
-                DiagnosticDescriptors.InvalidParameter.Id,
-                "Invalid parameter"
+                DiagnosticDescriptors.InvalidReturnType.Id,
+                string.Format(DiagnosticDescriptors.InvalidReturnType.MessageFormat.ToString(), returnTypeDisplayString)
             );
         }
 
@@ -792,7 +806,8 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
         code.Append(indent).Append(FormatDeclarationModifiers(methodSymbol, methodSyntax, binding.IsAsync)).Append(' ')
             .Append(FormatReturnType(methodSymbol)).Append(' ')
-            .Append(EscapeIdentifier(methodSymbol.Name)).Append('(').Append(parameterList).AppendLine(")");
+            .Append(EscapeIdentifier(methodSymbol.Name)).Append(FormatTypeParameterList(methodSymbol))
+            .Append('(').Append(parameterList).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
 
         code.Append(indent).AppendLine("{");
 
@@ -1781,18 +1796,18 @@ public partial class MethodGenerator : IIncrementalGenerator
     }
 
     // The type parameter list of a generic method, e.g. "<T, U>".
-    // Generic methods are rejected with PT0003, but the error stub
-    // is still the implementing declaration of the user's partial
-    // method, so it must repeat the type parameters (and, below,
-    // their constraints) or the stub does not match the defining
-    // declaration at all (CS0759/CS8795, or CS0761 when only the
-    // constraints are missing) and buries the PT0003 diagnostic
-    // under spurious compiler errors. ToDisplayString keeps the
-    // verbatim escaping of keyword-named parameters such as @class.
+    // Both the generated implementation and the error stub are the
+    // implementing declaration of the user's partial method, so
+    // they must repeat the type parameters (and, below, their
+    // constraints) or the declaration does not match the defining
+    // one at all (CS0759/CS8795, or CS0761 when only the
+    // constraints are missing). Keyword-named parameters keep
+    // their verbatim escaping (@class), as in the containing
+    // type's type parameter list.
     static string FormatTypeParameterList(IMethodSymbol methodSymbol)
         => methodSymbol.TypeParameters.IsEmpty
             ? string.Empty
-            : $"<{string.Join(", ", methodSymbol.TypeParameters.Select(static typeParameter => typeParameter.ToDisplayString()))}>";
+            : $"<{string.Join(", ", methodSymbol.TypeParameters.Select(static typeParameter => EscapeIdentifier(typeParameter.Name)))}>";
 
     // The constraint clauses of a generic method, e.g.
     // " where T : class, new() where U : struct", with a leading
@@ -1835,10 +1850,20 @@ public partial class MethodGenerator : IIncrementalGenerator
             constraints.Add("notnull");
         }
         constraints.AddRange(typeParameter.ConstraintTypes.Select(static constraintType =>
-            constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
-                .WithMiscellaneousOptions(
-                    SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
-                    | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier))));
+            constraintType is ITypeParameterSymbol constraintTypeParameter
+                // A type parameter constraint is named the same way
+                // as in the type parameter list. A name like
+                // notnull is not a SyntaxFacts keyword, so it stays
+                // bare on the right of the colon and resolves to
+                // the in-scope type parameter, exactly as in the
+                // defining declaration; unmanaged is a contextual
+                // keyword and keeps its @.
+                ? EscapeIdentifier(constraintTypeParameter.Name)
+                    + (constraintType.NullableAnnotation == NullableAnnotation.Annotated ? "?" : string.Empty)
+                : constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                    .WithMiscellaneousOptions(
+                        SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
+                        | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier))));
         if (typeParameter.HasConstructorConstraint)
         {
             constraints.Add("new()");
@@ -1849,7 +1874,7 @@ public partial class MethodGenerator : IIncrementalGenerator
         }
         return constraints.Count == 0
             ? string.Empty
-            : $"where {typeParameter.ToDisplayString()} : {string.Join(", ", constraints)}";
+            : $"where {EscapeIdentifier(typeParameter.Name)} : {string.Join(", ", constraints)}";
     }
 
     // The modifiers of the generated implementing declaration, e.g.
