@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Esolang.Piet.Generator`: keyword-named parameters, logger fields, and logger primary constructor parameters now compile. The generated declaration already escaped keyword method/parameter/containing-type/type-parameter/namespace names, but the generated body emitted the binder's raw names as expressions, so a string input named `@using`, a `TextWriter` named `@public`, a cancellation token named `@protected`, or a logger field named `@class` produced unparsable generated code with no Piet diagnostic. Binder names are now verbatim-escaped at every emission site in the generated body (input, output, cancellation token, and logger expressions, including the nullable-string input normalization); escaping is idempotent, so it stays correct if the shared binder starts escaping names itself. Generated locals and local functions (`__pietBytes`, `__pietReadNumber`, `__pietByte`, and the inner `__line`/`__ct`-style names) are now allocated against the names already in scope in the generated body (method parameters and type parameters, plus containing and base types' type parameters, member names, and constructor parameter names), gaining trailing underscores on collision: a user parameter with such a name previously collided with the generated declaration (`CS0136`), and a logger field or primary constructor parameter with such a name was shadowed by the generated local, so the logger expression silently referred to the local. With no collision the historical generated names are unchanged. The generated `GeneratedPietInfo` attribute is now fully qualified (`global::Esolang.Piet.GeneratedPietInfo`), so a user type named `Esolang` in an enclosing namespace no longer shadows it. Error-stub paths (generic method `PT0003`, missing image `PT0005`, unsupported return type `PT0002`, and the `PT0018` non-partial containing type path) were audited with keyword names throughout and already compiled with only the Piet diagnostic; regression tests now cover them together with the success paths.
+
 ## [4.1.1] - 2026-12-21
 
 ### Changed
