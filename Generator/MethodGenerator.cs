@@ -97,7 +97,7 @@ public partial class MethodGenerator : IIncrementalGenerator
     // the local, so the logger expression would silently refer to
     // the local instead. Each name is therefore allocated against
     // every name already in scope in the generated body: the method
-    // parameters and type parameters, and for every containing
+    // parameters, and for every containing
     // type (and its base types) the type parameters, member names,
     // and constructor parameter names (the primary constructor
     // parameter a logger expression may name). Colliding names gain
@@ -127,8 +127,8 @@ public partial class MethodGenerator : IIncrementalGenerator
             }
             foreach (var parameter in methodSymbol.Parameters)
                 usedNames.Add(parameter.Name);
-            foreach (var typeParameter in methodSymbol.TypeParameters)
-                usedNames.Add(typeParameter.Name);
+            // Method type parameters need no allocation: generic
+            // methods are rejected (PT0003) before EmitBody runs.
             foreach (var containingType in GetContainingTypeChain(methodSymbol.ContainingType))
             {
                 for (INamedTypeSymbol? type = containingType; type is not null; type = type.BaseType)
