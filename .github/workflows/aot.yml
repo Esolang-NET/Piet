@@ -104,6 +104,70 @@ jobs:
           dotnet pack ${{ env.PROJECT_PATH }} -r ${{ matrix.rid }} -c Release -o artifacts/
           dotnet pack Interpreter.Mcp/Esolang.Piet.Interpreter.Mcp.csproj -r ${{ matrix.rid }} -c Release -o artifacts/
 
+      # RID-specific and 'any' tool packs keep their symbol
+      # packages (only the RID-less pointer pack has none); assert
+      # they are still produced, since a silent IncludeSymbols
+      # regression would otherwise only surface at release time.
+      - name: Assert symbol packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in dotnet-piet dotnet-piet-mcp; do
+            snupkg=$(find artifacts -maxdepth 1 -type f -name "${tool}.${{ matrix.rid }}.*.snupkg" | head -n 1)
+            if [ -z "$snupkg" ]; then
+              echo "Missing symbol package for ${tool}.${{ matrix.rid }} in artifacts/"
+              ls artifacts/
+              exit 1
+            fi
+            echo "Symbol package OK: $snupkg"
+          done
+
+      # The win-x64 and linux-x64 MCP executables are probed via
+      # the bundle smoke tests below; probe the osx executables
+      # (extracted from the RID package just packed, with
+      # libSkiaSharp.dylib beside them) and the portable 'any'
+      # package (run through dotnet) the same way, so no packed
+      # MCP shape goes unlaunched in PR CI. The macos runner is
+      # arm64, so the osx-x64 executable runs under Rosetta 2.
+      - name: MCP probe (osx / any)
+        if: startsWith(matrix.rid, 'osx-') || matrix.rid == 'any'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rid="${{ matrix.rid }}"
+          nupkg=$(find artifacts -maxdepth 1 -type f -name "dotnet-piet-mcp.${rid}.*.nupkg" ! -name "*.snupkg" | head -n 1)
+          test -n "$nupkg"
+          rm -rf smoke-temp
+          mkdir -p smoke-temp/pkg
+          python3 - "$nupkg" <<'PYEOF'
+          import sys, zipfile
+          zipfile.ZipFile(sys.argv[1]).extractall("smoke-temp/pkg")
+          PYEOF
+          # RID tool packages lay out as tools/any/<rid>/; the
+          # portable 'any' package as tools/net11.0/any/.
+          if [ "$rid" = "any" ]; then
+            tool_dir="smoke-temp/pkg/tools/net11.0/any"
+          else
+            tool_dir="smoke-temp/pkg/tools/any/${rid}"
+          fi
+          if [ "$rid" = "osx-x64" ] && [ ! -e /usr/libexec/rosetta/runtime ]; then
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          if [ "$rid" = "any" ]; then
+            # The direct-dll launch below bypasses tool activation,
+            # so check the activation metadata explicitly.
+            grep -F 'EntryPoint="dotnet-piet-mcp.dll"' "$tool_dir/DotnetToolSettings.xml"
+            printf '#!/bin/sh\nexec dotnet "%s/dotnet-piet-mcp.dll" "$@"\n' "$(pwd)/$tool_dir" > smoke-temp/run-mcp.sh
+            chmod +x smoke-temp/run-mcp.sh
+            executable="smoke-temp/run-mcp.sh"
+          else
+            executable="$tool_dir/dotnet-piet-mcp"
+            chmod +x "$executable"
+            test -f "$tool_dir/libSkiaSharp.dylib"
+          fi
+          python3 .github/scripts/mcpb_bundle.py probe --executable "$executable"
+          rm -rf smoke-temp
+
       # The release publish job runs on Linux, so it can only
       # smoke-test the linux-x64 MCP bundle. Build and smoke-test
       # the win-x64 bundle here instead, from the RID package just

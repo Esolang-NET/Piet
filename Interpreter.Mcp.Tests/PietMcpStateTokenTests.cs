@@ -439,8 +439,13 @@ public class PietMcpStateTokenTests
     [NotInParallel]
     public async Task StepAsync_TimeoutToken_ResumeAdvances()
     {
+        // The budget only has to outlast parsing the 4-codel
+        // source and taking the first step; the loop itself never
+        // terminates, so the timeout outcome does not race the
+        // machine speed. 2s (not 300ms) keeps a starved CI runner
+        // from spending the whole budget before the first step.
         var timedOut = await PietMcpTools.StepAsync(
-            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 300);
+            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 2_000);
         await Assert.That(timedOut.Status).IsEqualTo("timeout");
         await Assert.That(timedOut.StateToken).IsNotNull();
 
@@ -910,8 +915,13 @@ public class PietMcpStateTokenTests
     [NotInParallel]
     public async Task RunAsync_TimeoutToken_ResumeAdvances()
     {
+        // The budget only has to outlast parsing the 4-codel
+        // source and taking the first step; the loop itself never
+        // terminates, so the timeout outcome does not race the
+        // machine speed. 2s (not 300ms) keeps a starved CI runner
+        // from spending the whole budget before the first step.
         var timedOut = await PietMcpTools.RunAsync(
-            "lNkJ", timeoutMs: 300, maxSteps: PietMcpTools.MaxStepsCap);
+            "lNkJ", timeoutMs: 2_000, maxSteps: PietMcpTools.MaxStepsCap);
         await Assert.That(timedOut.Status).IsEqualTo("timeout");
         await Assert.That(timedOut.StateToken).IsNotNull();
 

@@ -29,7 +29,8 @@ as the other release assets, and the MCP Registry entry lists them
 alongside the NuGet package. On a platform or architecture
 without a bundle, use `dnx dotnet-piet-mcp` instead.
 
-This document describes 4.1.2;
+This document describes 4.1.2 plus the features added after
+4.1.2 (not yet released);
 `piet_step`, `piet_parse`, and state tokens are new in 4.0.0
 and are not available in 3.2.2 or earlier (which only had
 `piet_run`).

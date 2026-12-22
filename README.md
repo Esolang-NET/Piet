@@ -2,7 +2,8 @@
 
 [![.NET](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml)
 
-> This document describes 4.1.2. The `step` debugging command,
+> This document describes 4.1.2 plus the features added after
+> 4.1.2 (not yet released). The `step` debugging command,
 > state tokens, the MCP `piet_step`/`piet_parse` tools, and the
 > `PietContext` step/state APIs are new in 4.0.0 and are not
 > available in 3.2.2 or earlier.
