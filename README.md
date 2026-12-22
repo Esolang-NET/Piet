@@ -61,7 +61,7 @@ capture or state tokens, and no resource limits, and their state
 is observable only through `ILogger` `Trace` logs (Piet and
 Piet++ color transitions). For bounded execution, state inspection, or
 resuming from a state token, use `Esolang.Piet.Processor`,
-`dotnet-piet step`, or the MCP `piet_step`/`piet_run` tools. See
+`dotnet-piet step`, or the MCP `piet_step`/`piet_run`/`piet_state` tools. See
 [Generated runtime scope](./Generator/README.md#generated-runtime-scope)
 for the full list, including the output semantic differences and
 the cancellation behavior.
@@ -116,7 +116,7 @@ On a platform or architecture without a bundle, use
 | Generate C# methods from Piet/Piet++ at compile time | Esolang.Piet.Generator |
 | Parse source into a Piet program | Esolang.Piet.Parser |
 | Execute Piet/Piet++ in-process | Esolang.Piet.Processor |
-| Run Piet/Piet++ from CLI (including `step` debugging and state-token resume) | dotnet-piet |
+| Run Piet/Piet++ from CLI (including `step` debugging, state-token resume, and `state` token inspection) | dotnet-piet |
 | Run Piet/Piet++ from AI agents (MCP) | dotnet-piet-mcp |
 
 ## Piet++ Formats

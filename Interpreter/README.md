@@ -192,6 +192,61 @@ dotnet-piet --state <token> --max-steps 1000
 dotnet-piet path/to/program.png --max-steps 1000 --json
 ```
 
+## Inspecting a state token with `state`
+
+The `state` subcommand decodes a state token and writes its
+contents as one JSON object, without executing anything (`-` reads
+the token from standard input). The MCP server's `piet_state` tool
+returns the same object in its result's `state` field. The form is
+read-only: it describes a token and cannot be edited back into
+one; resume with `step --state` / `--state` (or the MCP `state`
+argument) passing the original token.
+
+The object is the compact envelope shared with the other
+Esolang-NET languages: one- or two-character keys, and `null`,
+`false`, and zero values omitted, so an absent key reads as its
+default.
+
+| Key | Meaning |
+|---|---|
+| `v` | Format version (1) |
+| `lg` | Language tag: 2 for Piet (Brainfuck 1, Piet 2, Funge 3, Whitespace 4) |
+| `sr` | Embedded ascii-piet / ascii-piet++ source text (absent for a hash-only token) |
+| `sh` | Source hash as lowercase hex (hash-only tokens; absent when `sr` is present) |
+| `sy` | `"ascii-piet++"` for the Piet++ language, in the MCP `format` argument's spelling; absent for standard Piet (the `"ascii-piet"` default). Piet has no custom-alphabet option, so the envelope's `cu` key never appears |
+| `wd` / `ht` | Program width / height in codels |
+| `st` | Cumulative completed steps (absent when 0; hoisted here, not repeated in `x`) |
+| `ic` | Cumulative input characters consumed (absent when 0) |
+| `cl` | Input declared complete (only `true` is written; absent means `false`) |
+| `x` | The Piet-specific state (below) |
+
+Inside `x`: `p` is the position `[x, y]` (absent means `[0, 0]`),
+`dp` the direction pointer 0-3 (absent 0 = right), `cc` the codel
+chooser 0-1 (absent 0 = left), and the stack in full (not
+truncated as in `step`'s display). Standard Piet uses `s`, the
+stack as an integer array, bottom element first, absent when
+empty. Piet++ uses the graph form mirroring the token payload's
+own node table: `n` is the stack-node table in first-reach order
+from the parent stacks (outermost first) and then the current
+stack, each node its elements bottom first, with integers as
+numbers and nested stacks as one-element arrays `[id]` referencing
+that node's index in `n` — so a shared stack keeps one id and
+sharing is preserved exactly. `c` is the current stack's node id
+(absent means 0) and `pa` the parent stacks' node ids, outermost
+first (absent when none); `n`/`c`/`pa` are all absent for a single
+empty current stack with no parents.
+
+```bash
+dotnet-piet state <token>
+# {"v":1,"lg":2,"sr":"source","wd":10,"ht":8,"st":12345,"ic":99,"cl":true,"x":{"p":[3,4],"dp":2,"cc":1,"s":[-1,-2147483648,42]}}
+# Piet++ hash-only example:
+# {"v":1,"lg":2,"sh":"6a1bcab6070bbf48888c2906034d8fbc","sy":"ascii-piet++","wd":4,"ht":3,"st":7,"x":{"n":[[[1]],[[2],[2]],[5]],"c":1,"pa":[0]}}
+```
+
+An invalid token (malformed, wrong language or version, over a
+size limit) writes `error: <message>` to standard error and exits
+with code `1`; success exits `0`.
+
 Or with the included launch profile in this repository:
 
 ```bash

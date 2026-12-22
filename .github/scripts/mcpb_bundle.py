@@ -46,7 +46,7 @@ MCPB_CLI_VERSION = "0.3.5"
 MCPB_CLI_SHA256 = "5a62d83e8f87582024871d413de020ced8603a1c15f185f831b6b448629e975f"
 MCPB_CLI_PACKAGE = "mcpb.cli"
 MCPB_CLI_VERSION_STRING = "0.3.5+b69dcabc062903e1e883aac77ab6295e245263c8"
-EXPECTED_TOOLS = ["piet_run", "piet_step", "piet_parse"]
+EXPECTED_TOOLS = ["piet_run", "piet_step", "piet_state", "piet_parse"]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TOOL = "dotnet-piet-mcp"

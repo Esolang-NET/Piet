@@ -73,6 +73,7 @@ public static class PietInterpreterExtensions
         var parseCommand = BuildParseCommand(codelSizeOption);
         var colorsCommand = BuildColorsCommand();
         var stepCommand = BuildStepCommand(codelSizeOption);
+        var stateCommand = BuildStateCommand();
         rootCommand.Description = "Run Piet programs from image or ascii-piet text files, or resume from a state token.";
         rootCommand.Add(inputArgument);
         rootCommand.Add(codelSizeOption);
@@ -90,6 +91,7 @@ public static class PietInterpreterExtensions
         rootCommand.Add(parseCommand);
         rootCommand.Add(colorsCommand);
         rootCommand.Add(stepCommand);
+        rootCommand.Add(stateCommand);
 
         rootCommand.Validators.Add(parseResult =>
         {
@@ -224,6 +226,27 @@ public static class PietInterpreterExtensions
         });
 
         return stepCommand;
+    }
+
+    static Command BuildStateCommand()
+    {
+        var tokenArgument = new Argument<string>("token")
+        {
+            Description = "State token from a previous step/run result (\"-\" reads the token from standard input).",
+        };
+
+        var stateCommand = new Command("state", "Decode a state token and write its contents as JSON without executing anything: the compact short-key envelope (v format version, lg language tag 2 = Piet, sr embedded source or sh source hash, sy \"ascii-piet++\" for Piet++ and absent for standard Piet, wd/ht program dimensions, st cumulative steps, ic input consumed, cl input declared complete, x the Piet state with p position, dp/cc, and s stack or the Piet++ n/c/pa graph form; null, false, and zero values are omitted). The JSON is read-only: it describes the token and cannot be turned back into one. Exit codes: 0 success, 1 invalid token.")
+        {
+            tokenArgument,
+        };
+
+        stateCommand.SetAction((parseResult, cancellationToken) =>
+        {
+            var token = parseResult.GetValue(tokenArgument)!;
+            return PietStateCommandActions.StateAsync(token, cancellationToken);
+        });
+
+        return stateCommand;
     }
 
     static Command BuildParseCommand(Option<int> codelSizeOption)
