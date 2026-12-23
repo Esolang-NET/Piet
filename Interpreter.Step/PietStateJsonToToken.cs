@@ -186,8 +186,11 @@ static partial class PietStateTokenJson
                 warnings = [keyWarning];
                 return false;
             }
-            envelope = JsonSerializer.Deserialize(
-                json, JsonContext.PietStateJson);
+            // Deserialize from the already-parsed document, so a
+            // near-limit form is materialized once, not twice,
+            // before the field limits below run.
+            envelope = document.RootElement.Deserialize(
+                JsonContext.PietStateJson);
         }
         catch (JsonException)
         {

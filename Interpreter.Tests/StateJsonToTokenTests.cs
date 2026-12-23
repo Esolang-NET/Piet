@@ -229,6 +229,8 @@ public class StateJsonToTokenTests
         PietStateJsonWarningCode.InvalidValue)]
     [Arguments("""{"v":1,"lg":2,"sr":"","wd":1,"ht":1,"x":{}}""",
         PietStateJsonWarningCode.InvalidValue)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[{"a":1,"a":2}]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
     public async Task TrySetState_RejectedForms(
         string json, object code)
         => await AssertRejected(
