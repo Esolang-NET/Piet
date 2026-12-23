@@ -145,7 +145,9 @@ public class PietMcpToolsTests
     [Test]
     public async Task RunAsync_InfiniteLoop_TimesOut()
     {
-        // 2x2 color ring: the interpreter circulates forever.
+        // 2x2 color ring: the interpreter circulates forever, so
+        // the timeout status is guaranteed at any budget (the step
+        // cap cannot be reached first); no speed assumption.
         var result = await PietMcpTools.RunAsync(
             "lNkJ", timeoutMs: 300, maxSteps: PietMcpTools.MaxStepsCap);
 
@@ -278,7 +280,11 @@ public class PietMcpToolsTests
     {
         // Piet++: push 65 (block of color 0), then out-char via color 17 -> 55.
         var source = new string('0', 65) + "gS|" + new string(' ', 64) + "SSS|";
-        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+        // Explicit timeout cap: the default 5s budget intermittently
+        // expired on the Windows CI runner under parallel test load,
+        // even though this program completes in a few steps.
+        var result = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
         await Assert.That(result.OutputText).IsEqualTo("A");
@@ -323,7 +329,10 @@ public class PietMcpToolsTests
         // (and exactly the source length cap). A single color block
         // traps the interpreter, so the run completes.
         var source = string.Concat(Enumerable.Repeat(new string('l', 999) + "L", 1000));
-        var result = await PietMcpTools.RunAsync(source);
+        // Explicit timeout cap: parsing ~1M codels intermittently
+        // exceeded the default 5s budget on the Windows CI runner
+        // under parallel test load.
+        var result = await PietMcpTools.RunAsync(source, timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
     }
@@ -333,7 +342,11 @@ public class PietMcpToolsTests
     {
         // 1000 rows of 999 codels = 999,000 codels, under the cap.
         var source = string.Concat(Enumerable.Repeat(new string('0', 999) + "|", 1000));
-        var result = await PietMcpTools.RunAsync(source, format: "ascii-piet++");
+        // Explicit timeout cap: parsing ~1M codels intermittently
+        // exceeded the default 5s budget on the Windows CI runner
+        // under parallel test load.
+        var result = await PietMcpTools.RunAsync(
+            source, format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
     }
@@ -426,7 +439,9 @@ public class PietMcpToolsTests
     [Test]
     public async Task RunAsync_AsciiPietPlusPlus_NoTrailingMarker_Completes()
     {
-        var result = await PietMcpTools.RunAsync("0", format: "ascii-piet++");
+        // Explicit timeout cap: see RunAsync_AsciiPietPlusPlus_OutputChar_Completes.
+        var result = await PietMcpTools.RunAsync(
+            "0", format: "ascii-piet++", timeoutMs: 30_000);
 
         await Assert.That(result.Status).IsEqualTo("completed");
         await Assert.That(result.OutputText).IsEqualTo(string.Empty);
@@ -481,7 +496,10 @@ public class PietMcpToolsTests
         var run = PietMcpTools.RunAsync(
             "lNkJ", timeoutMs: 30_000, maxSteps: PietMcpTools.MaxStepsCap,
             cancellationToken: cancellation.Token);
-        await Task.Delay(300);
+        // The delay length cannot change the outcome: cancelling
+        // before the first step throws the same
+        // OperationCanceledException as cancelling mid-loop.
+        await Task.Delay(50);
         await cancellation.CancelAsync();
 
         var cancelled = false;
@@ -762,8 +780,13 @@ public class PietMcpToolsTests
     [Test]
     public async Task StepAsync_InfiniteLoop_TimesOutWithState()
     {
+        // The budget only has to outlast parsing the 4-codel
+        // source and taking the first step; the loop itself never
+        // terminates, so the timeout outcome does not race the
+        // machine speed. 2s (not 300ms) keeps a starved CI runner
+        // from spending the whole budget before the first step.
         var result = await PietMcpTools.StepAsync(
-            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 300);
+            "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 2_000);
 
         await Assert.That(result.Status).IsEqualTo("timeout");
         await Assert.That(result.Steps).IsGreaterThan(0);
@@ -1015,7 +1038,10 @@ public class PietMcpToolsTests
         var run = PietMcpTools.StepAsync(
             "lNkJ", steps: PietMcpTools.MaxStepsCap, timeoutMs: 30_000,
             cancellationToken: cancellation.Token);
-        await Task.Delay(300);
+        // The delay length cannot change the outcome: cancelling
+        // before the first step throws the same
+        // OperationCanceledException as cancelling mid-loop.
+        await Task.Delay(50);
         await cancellation.CancelAsync();
 
         var cancelled = false;
@@ -1052,10 +1078,17 @@ public class PietMcpToolsTests
             await Assert.That(client.ServerInfo?.Version).DoesNotEndWith(".0.0.0");
 
             var tools = await client.ListToolsAsync(cancellationToken: cancellation.Token);
-            await Assert.That(tools.Count).IsEqualTo(3);
+            await Assert.That(tools.Count).IsEqualTo(4);
             await Assert.That(tools[0].Name).IsEqualTo("piet_run");
             await Assert.That(tools[1].Name).IsEqualTo("piet_step");
-            await Assert.That(tools[2].Name).IsEqualTo("piet_parse");
+            await Assert.That(tools[2].Name).IsEqualTo("piet_state");
+            await Assert.That(tools[3].Name).IsEqualTo("piet_parse");
+
+            var stateSchema = tools[2].ReturnJsonSchema?.GetRawText() ?? string.Empty;
+            await Assert.That(stateSchema).Contains("completed");
+            await Assert.That(stateSchema).Contains("invalid_request");
+            await Assert.That(stateSchema).Contains("timeout");
+            await Assert.That(stateSchema).Contains("lg language tag");
 
             var outputSchema = tools[0].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(outputSchema).Contains("completed");
@@ -1125,6 +1158,29 @@ public class PietMcpToolsTests
             // result's token resumes to completion without source.
             var pausedToken = stepStructured.GetProperty("stateToken").GetString();
             await Assert.That(pausedToken).IsNotNull();
+
+            // piet_state decodes the same token without executing:
+            // the short-key envelope carries lg 2, the embedded
+            // source, cumulative steps, and the stack in x.s.
+            var stateResult = await client.CallToolAsync(
+                "piet_state",
+                new Dictionary<string, object?> { ["state"] = pausedToken },
+                cancellationToken: cancellation.Token);
+            var stateStructured = stateResult.StructuredContent
+                ?? throw new InvalidOperationException("structuredContent missing");
+            await Assert.That(stateStructured.GetProperty("status").GetString())
+                .IsEqualTo("completed");
+            var stateEnvelope = stateStructured.GetProperty("state");
+            await Assert.That(stateEnvelope.GetProperty("v").GetInt32())
+                .IsEqualTo(1);
+            await Assert.That(stateEnvelope.GetProperty("lg").GetInt32())
+                .IsEqualTo(2);
+            await Assert.That(stateEnvelope.GetProperty("sr").GetString())
+                .IsEqualTo(OutputCharProgram('A'));
+            await Assert.That(stateEnvelope.GetProperty("st").GetInt64())
+                .IsEqualTo(1);
+            await Assert.That(stateEnvelope.GetProperty("x")
+                .GetProperty("s")[0].GetInt32()).IsEqualTo(65);
             var resumedResult = await client.CallToolAsync(
                 "piet_step",
                 new Dictionary<string, object?>
@@ -1255,7 +1311,7 @@ public class PietMcpToolsTests
 
             // piet_parse round trip over the protocol: text to PNG
             // image content, then back to text.
-            var parseSchema = tools[2].ReturnJsonSchema?.GetRawText() ?? string.Empty;
+            var parseSchema = tools[3].ReturnJsonSchema?.GetRawText() ?? string.Empty;
             await Assert.That(parseSchema).Contains("colorTable");
             await Assert.That(parseSchema).Contains("imageBase64");
             var renderedResult = await client.CallToolAsync(

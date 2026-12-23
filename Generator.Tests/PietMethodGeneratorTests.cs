@@ -381,6 +381,7 @@ public class MethodGeneratorTests
             "generator-tests",
             references: referenceList,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                allowUnsafe: true,
                 specificDiagnosticOptions: [
                     new KeyValuePair<string, ReportDiagnostic>("CS1701", ReportDiagnostic.Suppress)
                 ]
@@ -1952,22 +1953,30 @@ public class MethodGeneratorTests
             .DoesNotContain(MethodGenerator.GeneratePietRuntimeFileName, StringComparer.Ordinal);
     }
 
+    // A ref / ref readonly return is unsupported even when the
+    // returned type is supported: the binder binds by return type
+    // alone, so without the explicit check the generated body
+    // would return a value from a by-reference method.
     [Test]
-    public async Task Generator_WithInvalidReturnType_ReportsDiagnostic(CancellationToken CancellationToken)
+    [Arguments("public partial double Run();", "'double'")]
+    [Arguments("public partial ref int Run();", "'ref int'")]
+    [Arguments("public partial ref readonly string Run();", "'ref readonly string'")]
+    public async Task Generator_WithInvalidReturnType_ReportsDiagnostic(
+        string declaration, string expectedReturnType, CancellationToken CancellationToken)
     {
-        const string source = """
+        var source = $$"""
             namespace Demo;
 
             public partial class Sample
             {
                 [Esolang.Piet.GeneratePietMethod("program.png")]
-                public partial double Run();
+                {{declaration}}
             }
             """;
 
         var driver = RunGeneratorsAndUpdateCompilation(
             source,
-            out _,
+            out var outputCompilation,
             out _,
             new TestAdditionalText("obj/program.png.piet.txt",
                 MakeTransformedText("program.png", MinimalLightRedPng)),
@@ -1975,9 +1984,12 @@ public class MethodGeneratorTests
         var runResult = driver.GetRunResult();
         var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
 
-        await Assert.That(generatorDiagnostics)
-            .Contains(static x => x.Id is "PT0002")
+        await Assert.That(generatorDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0002"])
             .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(generatorDiagnostics[0].GetMessage())
+            .Contains(expectedReturnType);
+        await AssertNoErrors([], outputCompilation, CancellationToken);
     }
 
     [Test]
@@ -2071,7 +2083,7 @@ public class MethodGeneratorTests
     }
 
     [Test]
-    public async Task Generator_WithGenericMethod_ReportsDiagnostic(CancellationToken CancellationToken)
+    public async Task Generator_WithGenericMethod_GeneratesImplementation(CancellationToken CancellationToken)
     {
         const string source = """
             namespace Demo;
@@ -2085,17 +2097,695 @@ public class MethodGeneratorTests
 
         var driver = RunGeneratorsAndUpdateCompilation(
             source,
-            out _,
+            out var outputCompilation,
             out _,
             new TestAdditionalText("obj/program.png.piet.txt",
                 MakeTransformedText("program.png", MinimalLightRedPng)),
             CancellationToken: CancellationToken);
         var runResult = driver.GetRunResult();
         var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
 
         await Assert.That(generatorDiagnostics)
-            .Contains(static x => x.Id == "PT0003")
+            .IsEmpty()
             .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await AssertNoErrors(generatorDiagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("public partial void Run<T>()");
+    }
+
+    // The generated implementation of a generic method must repeat
+    // the type parameters and their constraints exactly: omitting
+    // the type parameter list gives CS0759/CS8795, omitting only
+    // the constraints gives CS0761, and dropping a nullable
+    // annotation (class? / Base?) warns CS8667. The same repetition
+    // applies to the error stub when the signature is otherwise
+    // unsupported (an int or ref parameter still reports PT0003, a
+    // type-parameter or ref return still reports PT0002), so the
+    // Piet diagnostic stays the only diagnostic either way.
+    [Test]
+    [Arguments("public partial void Run<T>();", "public partial void Run<T>()", "")]
+    [Arguments("public partial void Run<T>() where T : class;", "public partial void Run<T>() where T : class", "")]
+    [Arguments("public partial void Run<T>() where T : class?;", "public partial void Run<T>() where T : class?", "")]
+    [Arguments("public partial void Run<T>() where T : struct;", "public partial void Run<T>() where T : struct", "")]
+    [Arguments("public partial void Run<T>() where T : notnull;", "public partial void Run<T>() where T : notnull", "")]
+    [Arguments("public partial void Run<T>() where T : unmanaged;", "public partial void Run<T>() where T : unmanaged", "")]
+    [Arguments("public partial void Run<T>() where T : new();", "public partial void Run<T>() where T : new()", "")]
+    [Arguments("public partial void Run<T>() where T : Base;", "public partial void Run<T>() where T : global::Demo.Base", "")]
+    [Arguments("public partial void Run<T>() where T : Base?;", "public partial void Run<T>() where T : global::Demo.Base?", "")]
+    [Arguments("public partial void Run<T>() where T : IFoo;", "public partial void Run<T>() where T : global::Demo.IFoo", "")]
+    [Arguments("public partial void Run<T>() where T : class, IFoo, new();", "public partial void Run<T>() where T : class, global::Demo.IFoo, new()", "")]
+    [Arguments("public partial void Run<T>() where T : struct, IFoo;", "public partial void Run<T>() where T : struct, global::Demo.IFoo", "")]
+    [Arguments("public partial void Run<T>() where T : unmanaged, IFoo;", "public partial void Run<T>() where T : unmanaged, global::Demo.IFoo", "")]
+    [Arguments("public partial void Run<T, U>() where T : class where U : struct;", "public partial void Run<T, U>() where T : class where U : struct", "")]
+    [Arguments("public partial void Run<T, U>() where U : class;", "public partial void Run<T, U>() where U : class", "")]
+    [Arguments("public partial void Run<T, U>() where T : U where U : class;", "public partial void Run<T, U>() where T : U where U : class", "")]
+    [Arguments("public partial void Run<T>() where T : System.IEquatable<T>;", "public partial void Run<T>() where T : global::System.IEquatable<T>", "")]
+    [Arguments("public partial void Run<T>() where T : System.Collections.Generic.List<string?>?;", "public partial void Run<T>() where T : global::System.Collections.Generic.List<string?>?", "")]
+#if NET
+    // allows ref struct needs a runtime with by-ref-like generics;
+    // on net48 the defining declaration itself is CS9240.
+    [Arguments("public partial void Run<T>() where T : allows ref struct;", "public partial void Run<T>() where T : allows ref struct", "")]
+    [Arguments("public partial void Run<T>() where T : IFoo, new(), allows ref struct;", "public partial void Run<T>() where T : global::Demo.IFoo, new(), allows ref struct", "")]
+#endif
+    [Arguments("public static partial void Run<T>() where T : class;", "public static partial void Run<T>() where T : class", "")]
+    [Arguments("public partial void Run<@class>() where @class : class;", "public partial void Run<@class>() where @class : class", "")]
+    [Arguments("public partial void Run<T>() where T : IFoo?;", "public partial void Run<T>() where T : global::Demo.IFoo?", "")]
+    [Arguments("public partial void Run<T>() where T : Base, IFoo, new();", "public partial void Run<T>() where T : global::Demo.Base, global::Demo.IFoo, new()", "")]
+    [Arguments("public partial void Run<T>() where T : notnull, IFoo, new();", "public partial void Run<T>() where T : notnull, global::Demo.IFoo, new()", "")]
+    [Arguments("public partial void Run<T, U>() where T : U? where U : class;", "public partial void Run<T, U>() where T : U? where U : class", "")]
+    [Arguments("public partial void Run<T, @class>() where T : @class where @class : class;", "public partial void Run<T, @class>() where T : @class where @class : class", "")]
+    [Arguments("public unsafe partial void Run<T>() where T : class;", "public unsafe partial void Run<T>() where T : class", "")]
+    [Arguments("public partial void @class<T>() where T : class;", "public partial void @class<T>() where T : class", "")]
+    [Arguments("public partial void record<T>() where T : class;", "public partial void @record<T>() where T : class", "")]
+    [Arguments("public partial void Run<T>(int @class) where T : class;", "public partial void Run<T>(int @class) where T : class", "PT0003")]
+    [Arguments("public partial T? Run<T>(T? value) where T : class;", "public partial T? Run<T>(T? value) where T : class", "PT0002")]
+    [Arguments("public partial ref int Run<T>() where T : class;", "public partial ref int Run<T>() where T : class", "PT0002")]
+    [Arguments("public partial ref readonly int Run<T>() where T : class;", "public partial ref readonly int Run<T>() where T : class", "PT0002")]
+    [Arguments("public partial void Run<T>(ref readonly int value) where T : class;", "public partial void Run<T>(ref readonly int value) where T : class", "PT0003")]
+    [Arguments("public partial void Run<T, @notnull>() where T : @notnull where @notnull : class;", "public partial void Run<T, notnull>() where T : notnull where notnull : class", "")]
+    [Arguments("public partial void Run<T, @unmanaged>() where T : @unmanaged where @unmanaged : class;", "public partial void Run<T, @unmanaged>() where T : @unmanaged where @unmanaged : class", "")]
+    [Arguments("public partial void Run<T>() where T : System.Enum;", "public partial void Run<T>() where T : global::System.Enum", "")]
+    [Arguments("public partial void Run<T>(Microsoft.Extensions.Logging.ILogger<T> logger) where T : class;", "public partial void Run<T>(global::Microsoft.Extensions.Logging.ILogger<T> logger) where T : class", "")]
+    [Arguments("public partial void Run<T>(T value) where T : class;", "public partial void Run<T>(T value) where T : class", "PT0003")]
+    [Arguments("public partial void Run<T>(T? value) where T : class;", "public partial void Run<T>(T? value) where T : class", "PT0003")]
+    [Arguments("public partial System.Threading.Tasks.Task<T> Run<T>() where T : class;", "public partial global::System.Threading.Tasks.Task<T> Run<T>() where T : class", "PT0002")]
+    [Arguments("public partial void Run<T>(ref string value) where T : class;", "public partial void Run<T>(ref string value) where T : class", "PT0003")]
+    [Arguments("public partial void Run<T, @notnull>(int value) where T : @notnull where @notnull : class;", "public partial void Run<T, notnull>(int value) where T : notnull where notnull : class", "PT0003")]
+    public async Task Generator_WithGenericMethod_RepeatsTypeParametersAndConstraints(
+        string declaration, string expectedSignature, string expectedDiagnostic, CancellationToken CancellationToken)
+    {
+        var source = $$"""
+            #nullable enable
+            namespace Demo;
+
+            public class Base { }
+            public interface IFoo { }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                {{declaration}}
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            LanguageVersion.CSharp13,
+            CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(expectedDiagnostic.Length == 0
+                ? Array.Empty<string>()
+                : [expectedDiagnostic])
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains(expectedSignature);
+    }
+
+    // The same stub matching applies on error paths such as a
+    // missing image (PT0005): the stub must still implement the
+    // generic partial method.
+    [Test]
+    public async Task Generator_WithGenericMethodAndMissingImage_ErrorStubRepeatsConstraints(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public partial void Run<T>() where T : class;
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            CancellationToken: CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics)
+            .Contains(static x => x.Id == "PT0005")
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains("public partial void Run<T>() where T : class");
+    }
+
+    // readonly on a struct method and an omitted accessibility
+    // modifier must also match between the defining declaration
+    // and the generated implementation (CS8663 / CS8799); neither
+    // shape fits the table above, which declares methods in a
+    // public class.
+    [Test]
+    [Arguments(
+        "public partial struct Sample { [Esolang.Piet.GeneratePietMethod(\"program.png\")] public readonly partial void Run<T>() where T : class; }",
+        "public readonly partial void Run<T>() where T : class")]
+    [Arguments(
+        "public partial class Sample { [Esolang.Piet.GeneratePietMethod(\"program.png\")] partial void Run<T>() where T : class; }",
+        "    partial void Run<T>() where T : class")]
+    public async Task Generator_WithGenericMethod_ModifierShapes_GeneratedImplementationMatches(
+        string typeDeclaration, string expectedSignature, CancellationToken CancellationToken)
+    {
+        var source = $$"""
+            namespace Demo;
+
+            {{typeDeclaration}}
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            LanguageVersion.CSharp13,
+            CancellationToken);
+        var runResult = driver.GetRunResult();
+        var generatorDiagnostics = runResult.Results.SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+        var generatedText = string.Join("\n", runResult.GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await Assert.That(generatorDiagnostics)
+            .IsEmpty()
+            .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+        await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+            .IsEmpty()
+            .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(generatedText).Contains(expectedSignature);
+        await Assert.That(generatedText).DoesNotContain("private partial void Run");
+    }
+
+    // Generic methods generate implementations like the other
+    // Esolang-NET languages: the implementation repeats the type
+    // parameter list and every constraint, and the generated code
+    // compiles (warnings included: a nullability-only constraint
+    // difference warns CS8667) and runs. Program A outputs "AA";
+    // program B reads a number and a character and outputs their
+    // sum as a byte ("10\nA" -> "K").
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GenericMethodConstraints_GenerateCompilableCodeAndRun(CancellationToken CancellationToken)
+    {
+        const string programA = "data:text/ascii-piet;base64,dHR0dHR0dHRsaXVtbGlzSiAgICAgICAgICAgICBqako=";
+        const string programB = "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        var source = $$"""
+            #nullable enable
+            using System;
+            using System.Collections.Generic;
+            namespace Demo;
+
+            public static partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Unconstrained<T>();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Reference<T>() where T : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableReference<T>() where T : class?;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Value<T>() where T : struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NotNull<T>() where T : notnull;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NotNullDisposable<T>()
+                    where T : notnull, IDisposable;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Unmanaged<T>() where T : unmanaged;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Constructible<T>() where T : new();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Base<T>() where T : Exception;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Disposable<T>() where T : IDisposable;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableDisposable<T>()
+                    where T : IDisposable?;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? ReferenceDisposableConstructible<T>()
+                    where T : class, IDisposable, new();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? ValueComparable<T>()
+                    where T : struct, IComparable<T>;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableSequence<T>()
+                    where T : IEnumerable<string?>;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Multiple<T, U>()
+                    where T : class where U : struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? TypeParameter<T, U>()
+                    where T : U where U : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Keyword<@class>() where @class : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? KeywordEvent<@event>() where @event : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? EnumConstraint<T>() where T : Enum;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? DelegateConstraint<T>() where T : Delegate;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableBase<T>() where T : Exception?;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableTypeParameter<T, U>()
+                    where T : U? where U : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableTypeParameterNullable<T, U>()
+                    where T : U? where U : class?;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? BaseDisposableConstructible<T>()
+                    where T : Exception, IDisposable, new();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NullableReferenceDisposableConstructible<T>()
+                    where T : class?, IDisposable?, new();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? UnmanagedComparable<T>()
+                    where T : unmanaged, IComparable<T>;
+
+                // A type parameter named like a built-in constraint
+                // keyword: notnull is not a SyntaxFacts keyword, so
+                // the generated declaration names it bare and it
+                // resolves to the in-scope type parameter, as in
+                // the defining declaration; unmanaged is a
+                // contextual keyword and keeps its @.
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NotNullName<T, @notnull>()
+                    where T : @notnull where @notnull : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? UnmanagedName<T, @unmanaged>()
+                    where T : @unmanaged where @unmanaged : class;
+
+                // A type parameter named like a generated local
+                // forces the local's suffixed fallback (CS0412).
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? LocalNameCollision<__pietBytes>();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial System.Threading.Tasks.Task<string?> AsyncRun<T>()
+                    where T : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial IAsyncEnumerable<byte> StreamRun<T>(
+                    System.Threading.CancellationToken ct = default)
+                    where T : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial IEnumerable<byte> EnumerableRun<T>()
+                    where T : struct;
+
+                // A logger parameter may name the method's type
+                // parameter.
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? WithLogger<T>(
+                    Microsoft.Extensions.Logging.ILogger<T> logger)
+                    where T : class;
+
+                // A keyword-named supported parameter next to a
+                // constraint.
+                [Esolang.Piet.GeneratePietMethod("{{programB}}")]
+                public static partial string? WithKeywordInput<T>(string @using)
+                    where T : class;
+
+                // Classic partial method (no accessibility) with a
+                // constraint: the implementation repeats the
+                // constraint and still omits accessibility. The
+                // program has no I/O, so the void return is fine.
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                static partial void Classic<T>() where T : class;
+
+                public static void RunClassic() => Classic<string>();
+
+                // Explicit private is not the classic form: the
+                // implementation repeats the accessibility.
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                private static partial string? PrivateRun<T>() where T : class;
+
+                public static string? RunPrivate() => PrivateRun<string>();
+
+                // unsafe must match between the declarations (CS0764).
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static unsafe partial string? UnsafeRun<T>() where T : class;
+
+                // Overloads differing only in arity generate side
+                // by side in the one aggregated file.
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Overload();
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Overload<T>() where T : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Overload<T, U>()
+                    where T : class where U : struct;
+
+                // Piet++ goes through the same signature emission.
+                [Esolang.Piet.GeneratePietMethod(
+                    "data:text/ascii-piet++;base64,a2tra2tra2tBQjRramtXY3wgICAgICAgICAgICAgY2NjfA==",
+                    language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                public static partial string? PietPlusPlusRun<T>() where T : class;
+            }
+
+            public partial struct ReadonlySample
+            {
+                // readonly must match between the declarations (CS8663).
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public readonly partial string? RunReadonly<T>() where T : class;
+            }
+
+            // Containing-type constraints stay on the user's partial
+            // part only; the generated part repeats just the type
+            // parameter list.
+            public partial class Constrained<T> where T : class, IDisposable, new()
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public partial string? Run();
+
+                // A method constraint may name the containing type's
+                // type parameter.
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public partial string? RunGeneric<U>() where U : T;
+            }
+
+            // Generic method in a type nested in a generic type,
+            // constrained by the outer type parameter.
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                    public static partial string? Run<U>() where U : T;
+                }
+            }
+
+            // An unsafe containing type must not make the generated
+            // part unsafe: await/yield in the body would fail with
+            // CS4004/CS1629. Supported signatures never name pointer
+            // types, so the success path needs no unsafe context.
+            public unsafe partial class UnsafeSample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial System.Threading.Tasks.Task<string?> RunAsync<T>()
+                    where T : class;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial IAsyncEnumerable<byte> RunStream<T>()
+                    where T : class;
+            }
+
+            // A method in a readonly struct is implicitly readonly,
+            // but the defining declaration carries no readonly
+            // modifier, so the implementation must not add one.
+            public readonly partial struct ReadonlyStructSample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public partial string? Run<T>() where T : class;
+            }
+
+            // A keyword-named containing type parameter keeps its @
+            // in the generated partial part, next to a generic
+            // method of its own.
+            public partial class KeywordConstrained<@event> where @event : class
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public partial string? Run<U>() where U : struct;
+            }
+            """;
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            LanguageVersion.CSharp13,
+            CancellationToken);
+        try
+        {
+            var runResult = driver.GetRunResult();
+            var generatorDiagnostics = runResult.Results
+                .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+            // No error or warning diagnostic; the hidden PT0008
+            // may appear because the I/O scan over-approximates
+            // program A's adjacent codel pairs as input commands.
+            await Assert.That(generatorDiagnostics
+                    .Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+                .IsEmpty()
+                .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+            var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+            await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+                .IsEmpty()
+                .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+            var generatedText = string.Join("\n", runResult.GeneratedTrees
+                .Select(tree => tree.GetText(CancellationToken).ToString()));
+            await Assert.That(generatedText).Contains(
+                "where T : class, global::System.IDisposable, new()");
+            await Assert.That(generatedText).Contains("where @class : class");
+            await Assert.That(generatedText).Contains("where T : notnull where notnull : class");
+            await Assert.That(generatedText).Contains(
+                "[global::System.Runtime.CompilerServices.EnumeratorCancellation] global::System.Threading.CancellationToken ct) where T : class");
+
+            var assembly = await Emit(outputCompilation, CancellationToken);
+            var sample = assembly.GetType("Demo.Sample")!;
+            await Assert.That(sample.GetMethod("Reference")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("Multiple")!
+                .MakeGenericMethod(typeof(string), typeof(int)).Invoke(null, null))
+                .IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("Keyword")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("PietPlusPlusRun")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            var overloads = sample.GetMethods()
+                .Where(static m => m.Name == "Overload")
+                .OrderBy(static m => m.GetGenericArguments().Length)
+                .ToArray();
+            await Assert.That(overloads[0].Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(overloads[1]
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(overloads[2]
+                .MakeGenericMethod(typeof(string), typeof(int)).Invoke(null, null))
+                .IsEqualTo("AA");
+            await Assert.That(Encoding.UTF8.GetString(
+                [.. (IEnumerable<byte>)sample.GetMethod("EnumerableRun")!
+                    .MakeGenericMethod(typeof(int)).Invoke(null, null)!]))
+                .IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("UnmanagedName")!
+                .MakeGenericMethod(typeof(string), typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("NotNullName")!
+                .MakeGenericMethod(typeof(string), typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("LocalNameCollision")!
+                .MakeGenericMethod(typeof(int)).Invoke(null, null)).IsEqualTo("AA");
+            await Assert.That(sample.GetMethod("WithKeywordInput")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, ["10\nA"])).IsEqualTo("K");
+            await Assert.That(sample.GetMethod("WithLogger")!
+                .MakeGenericMethod(typeof(string))
+                .Invoke(null, [Microsoft.Extensions.Logging.Abstractions.NullLogger<string>.Instance]))
+                .IsEqualTo("AA");
+            await Assert.That(await (System.Threading.Tasks.Task<string?>)sample.GetMethod("AsyncRun")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)!).IsEqualTo("AA");
+            var streamBytes = new List<byte>();
+            var stream = (IAsyncEnumerable<byte>)sample.GetMethod("StreamRun")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, [default(System.Threading.CancellationToken)])!;
+            var enumerator = stream.GetAsyncEnumerator(CancellationToken);
+            try
+            {
+                while (await enumerator.MoveNextAsync())
+                    streamBytes.Add(enumerator.Current);
+            }
+            finally
+            {
+                await enumerator.DisposeAsync();
+            }
+            await Assert.That(Encoding.UTF8.GetString([.. streamBytes])).IsEqualTo("AA");
+
+            var constrainedType = assembly.GetType("Demo.Constrained`1")!
+                .MakeGenericType(typeof(System.IO.MemoryStream));
+            var constrained = Activator.CreateInstance(constrainedType);
+            await Assert.That(constrainedType.GetMethod("RunGeneric")!
+                .MakeGenericMethod(typeof(System.IO.MemoryStream))
+                .Invoke(constrained, null)).IsEqualTo("AA");
+            var innerType = assembly.GetType("Demo.Outer`1+Inner")!
+                .MakeGenericType(typeof(string));
+            await Assert.That(innerType.GetMethod("Run")!
+                .MakeGenericMethod(typeof(string)).Invoke(null, null)).IsEqualTo("AA");
+        }
+        catch (Exception e) when (e is AssertionException or TargetInvocationException)
+        {
+            LogDiagnostics(null, outputCompilation, CancellationToken);
+            throw;
+        }
+    }
+
+#if NET
+    // allows ref struct needs C# 13 and a runtime with by-ref-like
+    // generics, and a partial method implementation inside an
+    // interface is a default interface implementation; both are
+    // CS9240/CS8701 on net48, so this runs on the .NET hosts only.
+    // The interface case also pins variance copying (out T) with a
+    // generic method inside, the containing-type constraint
+    // staying on the user's part.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GenericMethodRuntimeGatedConstraints_GenerateCompilableCodeAndRun(CancellationToken CancellationToken)
+    {
+        const string programA = "data:text/ascii-piet;base64,dHR0dHR0dHRsaXVtbGlzSiAgICAgICAgICAgICBqako=";
+        var source = $$"""
+            #nullable enable
+            using System;
+            namespace Demo;
+
+            public static partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? Allows<T>() where T : allows ref struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? DisposableAllows<T>()
+                    where T : IDisposable, allows ref struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? ConstructibleAllows<T>()
+                    where T : new(), allows ref struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? ValueAllows<T>()
+                    where T : struct, allows ref struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? NotNullAllows<T>()
+                    where T : notnull, allows ref struct;
+
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public static partial string? TypeParameterAllows<T, U>()
+                    where T : U, allows ref struct where U : allows ref struct;
+            }
+
+            public partial interface ISample<out T> where T : class
+            {
+                [Esolang.Piet.GeneratePietMethod("{{programA}}")]
+                public partial string? Run<U>() where U : struct;
+            }
+            """;
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out _,
+            languageVersion: LanguageVersion.CSharp13,
+            CancellationToken: CancellationToken);
+        try
+        {
+            var runResult = driver.GetRunResult();
+            var generatorDiagnostics = runResult.Results
+                .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+            // No error or warning diagnostic; the hidden PT0008
+            // may appear because the I/O scan over-approximates
+            // program A's adjacent codel pairs as input commands.
+            await Assert.That(generatorDiagnostics
+                    .Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+                .IsEmpty()
+                .Because(string.Join("\n", generatorDiagnostics.Select(static x => x.ToString())));
+            var compilationDiagnostics = outputCompilation.GetDiagnostics(CancellationToken);
+            await Assert.That(compilationDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning))
+                .IsEmpty()
+                .Because(string.Join("\n", compilationDiagnostics.Select(static d => d.ToString())));
+            var generatedText = string.Join("\n", runResult.GeneratedTrees
+                .Select(tree => tree.GetText(CancellationToken).ToString()));
+            await Assert.That(generatedText).Contains(
+                "where T : global::System.IDisposable, allows ref struct");
+            await Assert.That(generatedText).Contains("partial interface ISample<out T>");
+
+            var assembly = await Emit(outputCompilation, CancellationToken);
+            var sample = assembly.GetType("Demo.Sample")!;
+            await Assert.That(sample.GetMethod("Allows")!
+                .MakeGenericMethod(typeof(int)).Invoke(null, null)).IsEqualTo("AA");
+        }
+        catch (Exception e) when (e is AssertionException or TargetInvocationException)
+        {
+            LogDiagnostics(null, outputCompilation, CancellationToken);
+            throw;
+        }
+    }
+#endif
+
+    // The same modifier matching applies to the generated
+    // implementation on the success path: unsafe, readonly (in a
+    // struct), and omitted accessibility.
+    [Test]
+    public async Task Generator_ModifierShapes_GeneratedImplementationMatches(CancellationToken CancellationToken)
+    {
+        const string source = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public unsafe partial void RunUnsafe();
+
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                partial void RunClassic();
+            }
+
+            public partial struct StructSample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public readonly partial void RunReadonly();
+            }
+            """;
+
+        var driver = RunGeneratorsAndUpdateCompilation(
+            source,
+            out var outputCompilation,
+            out var diagnostics,
+            new TestAdditionalText("obj/program.png.piet.txt",
+                MakeTransformedText("program.png", MinimalLightRedPng)),
+            CancellationToken: CancellationToken);
+        var generatedText = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText(CancellationToken).ToString()));
+
+        await AssertNoErrors(diagnostics, outputCompilation, CancellationToken);
+        await Assert.That(generatedText).Contains("public unsafe partial void RunUnsafe()");
+        await Assert.That(generatedText).Contains("    partial void RunClassic()");
+        await Assert.That(generatedText).Contains("public readonly partial void RunReadonly()");
+        await Assert.That(generatedText).DoesNotContain("private partial void RunClassic");
     }
 
     [Test]
@@ -4046,8 +4736,12 @@ public partial class Sample
         var runResult = driver.GetRunResult();
         var diagnostics = runResult.Results
             .SelectMany(static r => r.Diagnostics).ToImmutableArray();
+        // Normalize line endings: the generator appends with
+        // AppendLine, so generated text is CRLF on Windows and LF
+        // elsewhere; fragment assertions should not care.
         var generated = string.Concat(
-            runResult.GeneratedTrees.Select(static t => t.ToString()));
+            runResult.GeneratedTrees.Select(static t => t.ToString()))
+            .Replace("\r\n", "\n");
         return (diagnostics, generated, outputCompilation);
     }
 
@@ -4190,6 +4884,1021 @@ public partial class Sample
             {
                 await AssertNoErrors([], output, CancellationToken);
             }
+        }
+    }
+
+    // A generic or nested containing type must be repeated in full
+    // (type parameter list, variance, and every outer type) in the
+    // generated partial declaration, or the generated part declares
+    // a different type and the partial method has no implementation
+    // (CS8795/CS0759) with no Piet diagnostic at all. Constraints
+    // are not repeated: unlike partial methods, a partial type
+    // carries its constraints on one part only, so the generated
+    // part merges without them.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GenericAndNestedContainingTypes_GeneratedPartMerges(CancellationToken CancellationToken)
+    {
+        (string Source, string[] Expected)[] cases =
+        [
+            // Generic containing type, with constraints.
+            ("""
+            namespace Demo;
+
+            public partial class Sample<T> where T : class, new()
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Sample<T>\n"]),
+            // Keyword type parameter name, constrained by another
+            // type parameter.
+            ("""
+            namespace Demo;
+
+            public partial class Sample<T, @class> where T : @class where @class : class
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Sample<T, @class>\n"]),
+            // Keyword containing type name.
+            ("""
+            namespace Demo;
+
+            public partial class @class<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class @class<T>\n"]),
+            // Nested type.
+            ("""
+            namespace Demo;
+
+            public partial class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer\n", "partial class Inner\n"]),
+            // A non-generic type nested in a generic type declares
+            // no type parameters of its own (arity 0), so the inner
+            // part must not get an empty "<>" list.
+            ("""
+            namespace Demo;
+
+            public partial class Outer<T> where T : class
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer<T>\n", "partial class Inner\n"]),
+            // Generic inner type in a generic outer type, with a
+            // constraint on the inner type parameter.
+            ("""
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public partial class Inner<U> where U : struct
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer<T>\n", "partial class Inner<U>\n"]),
+            // Three levels, generic in the middle.
+            ("""
+            namespace Demo;
+
+            public partial class Outer
+            {
+                public partial class Middle<T>
+                {
+                    public partial class Inner
+                    {
+                        [Esolang.Piet.GeneratePietMethod("program.png")]
+                        public static partial string Run();
+                    }
+                }
+            }
+            """, ["partial class Outer\n", "partial class Middle<T>\n", "partial class Inner\n"]),
+            // Generic record struct without a primary constructor.
+            ("""
+            namespace Demo;
+
+            public partial record struct Sample<T> where T : struct
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record struct Sample<T>\n"]),
+#if NET
+            // Generic record struct with a primary constructor: the
+            // generated part repeats neither the parameter list nor
+            // the constraint. NET only: a primary-constructor
+            // record needs IsExternalInit, which the net472
+            // reference assemblies lack (CS0518).
+            ("""
+            namespace Demo;
+
+            public partial record struct Sample<T>(T Value) where T : struct
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record struct Sample<T>\n"]),
+#endif
+            // Generic readonly ref struct.
+            ("""
+            namespace Demo;
+
+            public readonly ref partial struct Sample<T> where T : unmanaged
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["readonly ref partial struct Sample<T>\n"]),
+            // Global namespace, generic and nested.
+            ("""
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer<T>\n", "partial class Inner\n"]),
+            // Keyword namespace segment.
+            ("""
+            namespace Demo.@class;
+
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["namespace Demo.@class {", "partial class Outer<T>\n", "partial class Inner\n"]),
+            // static is not copied either; the generated part
+            // merges without it.
+            ("""
+            namespace Demo;
+
+            public static partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Sample<T>\n"]),
+            // abstract / sealed are not copied; the generated part
+            // merges without them.
+            ("""
+            namespace Demo;
+
+            public abstract partial class Outer<T>
+            {
+                public sealed partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer<T>\n", "partial class Inner\n"]),
+            // unsafe is not copied on the success path: the
+            // generated async body would fail with CS4004 inside an
+            // unsafe type, and supported signatures never name
+            // pointer types.
+            ("""
+            namespace Demo;
+
+            public unsafe partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial System.Threading.Tasks.Task<string> Run();
+            }
+            """, ["partial class Sample<T>\n"]),
+            // Generic containing type with a base list: the base
+            // list is not repeated either.
+            ("""
+            namespace Demo;
+
+            public partial class Sample<T> : System.Collections.Generic.List<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Sample<T>\n"]),
+            // Struct nested in a generic type.
+            ("""
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public partial struct Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial class Outer<T>\n", "partial struct Inner\n"]),
+            // Generic record class without a primary constructor;
+            // the generated part is the short "partial record" form
+            // and merges with "partial record class" too.
+            ("""
+            namespace Demo;
+
+            public partial record class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record Sample<T>\n"]),
+#if NET
+            // Generic record class with a primary constructor
+            // (NET only, IsExternalInit as above).
+            ("""
+            namespace Demo;
+
+            public partial record class Sample<T>(T Value)
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial record Sample<T>\n"]),
+            // Generic readonly record struct.
+            ("""
+            namespace Demo;
+
+            public readonly partial record struct Sample<T>(T Value)
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["readonly partial record struct Sample<T>\n"]),
+#endif
+            // Generic ref struct (not readonly).
+            ("""
+            namespace Demo;
+
+            public ref partial struct Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["ref partial struct Sample<T>\n"]),
+            // Contextual-keyword containing type name.
+            ("""
+            namespace Demo;
+
+            public partial class @file<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class @file<T>\n"]),
+            // Nested namespace declaration form.
+            ("""
+            namespace Demo
+            {
+                namespace Inner
+                {
+                    public partial class Sample<T>
+                    {
+                        [Esolang.Piet.GeneratePietMethod("program.png")]
+                        public static partial string Run();
+                    }
+                }
+            }
+            """, ["namespace Demo.Inner {", "partial class Sample<T>\n"]),
+            // Class nested in a generic interface. (A variant
+            // interface cannot contain type declarations at all,
+            // CS8427, so variance only applies to the innermost
+            // type, covered by the interface case below.)
+            ("""
+            namespace Demo;
+
+            public partial interface Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """, ["partial interface Outer<T>\n", "partial class Inner\n"]),
+            // Same-named nested types under different outers, and
+            // same-named types differing only in arity, coexisting
+            // in one compilation.
+            ("""
+            namespace Demo;
+
+            public partial class Outer1
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+
+            public partial class Outer2<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+
+            public partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """, ["partial class Outer1\n", "partial class Outer2<T>\n", "partial class Sample\n", "partial class Sample<T>\n"]),
+        ];
+        foreach (var (source, expected) in cases)
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken, ProgramPngText());
+
+            await Assert.That(diagnostics
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                .IsEmpty()
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            foreach (var fragment in expected)
+            {
+                await Assert.That(generated).Contains(fragment);
+            }
+            // The generated partial declaration must merge with the
+            // user's, i.e. the whole compilation must be error-free
+            // (no CS8795/CS0759 from a mismatched containing type).
+            await AssertNoErrors([], output, CancellationToken);
+        }
+
+        // Variance modifiers are part of an interface declaration
+        // and must agree across partial parts (CS1067), so they are
+        // copied. The generated method is a default interface
+        // implementation, which the net472 reference assemblies
+        // used for the net48 target reject (CS8701) regardless, so
+        // only the containing-type errors are asserted absent here.
+        const string interfaceSource = """
+            namespace Demo;
+
+            public partial interface Sample<out T, in U>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """;
+        var (interfaceDiagnostics, interfaceGenerated, interfaceOutput) = RunCoverage(
+            interfaceSource, CancellationToken, ProgramPngText());
+        await Assert.That(interfaceDiagnostics
+                .Where(static d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty()
+            .Because(string.Join("\n", interfaceDiagnostics.Select(static d => d.ToString())));
+        await Assert.That(interfaceGenerated).Contains("partial interface Sample<out T, in U>\n");
+        await Assert.That(interfaceOutput.GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id != "CS8701"))
+            .IsEmpty()
+            .Because(string.Join("\n", interfaceOutput.GetDiagnostics(CancellationToken)
+                .Select(static d => d.ToString())));
+    }
+
+    // The error stub is also a partial declaration of the containing
+    // type, so it must repeat the generic/nested containing chain
+    // too, or the stub lands in a different type and the compiler
+    // adds CS8795/CS0759 on top of the Piet diagnostic. A generic
+    // method inside a generic containing type generates its
+    // implementation in the same repeated chain.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GenericAndNestedContainingTypes_ErrorStubAndGenericMethodMerge(CancellationToken CancellationToken)
+    {
+        // Missing image (PT0005) in a generic containing type.
+        const string missingImageSource = """
+            namespace Demo;
+
+            public partial class Sample<T> where T : class
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public static partial string Run();
+            }
+            """;
+        var (diagnostics, generated, output) = RunCoverage(
+            missingImageSource, CancellationToken);
+        await Assert.That(diagnostics).Contains(static x => x.Id == "PT0005")
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial class Sample<T>\n");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // Generic method nested in a generic outer type: the
+        // implementation must land in the nested type and repeat
+        // both the containing chain and the method's own type
+        // parameters and constraints.
+        const string genericMethodSource = """
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial void Run<U>() where U : class;
+                }
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            genericMethodSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics)
+            .IsEmpty()
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial class Outer<T>\n");
+        await Assert.That(generated).Contains("partial class Inner\n");
+        await Assert.That(generated).Contains("public static partial void Run<U>() where U : class");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // Unsupported pointer parameter (PT0003) in an unsafe
+        // generic containing type: the stub signature names the
+        // pointer type, so the stub's containing declaration must
+        // copy unsafe or it fails with CS0214.
+        const string unsafeSource = """
+            namespace Demo;
+
+            public unsafe partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial void Run(int* value);
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            unsafeSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("unsafe partial class Sample<T>\n");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // The unsafe context may come from an outer type: the stub
+        // chain copies unsafe on the outer declaration.
+        const string unsafeOuterSource = """
+            namespace Demo;
+
+            public unsafe partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial void Run(int* value);
+                }
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            unsafeOuterSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0003"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("unsafe partial class Outer<T>\n");
+        await Assert.That(generated).Contains("partial class Inner\n");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // A generic method whose constraint references the outer
+        // type's type parameter: the implementation must be inside
+        // the chain for the constraint to resolve.
+        const string outerConstraintSource = """
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial void Run<U>() where U : T;
+                }
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            outerConstraintSource, CancellationToken, ProgramPngText());
+        await Assert.That(diagnostics)
+            .IsEmpty()
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("public static partial void Run<U>() where U : T");
+        await AssertNoErrors([], output, CancellationToken);
+
+        // Missing image in a generic interface: the stub repeats
+        // the variance. Only CS8701 (the net48 DIM limitation) may
+        // appear besides PT0005.
+        const string interfaceStubSource = """
+            namespace Demo;
+
+            public partial interface Sample<out T, in U>
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public static partial string Run();
+            }
+            """;
+        (diagnostics, generated, output) = RunCoverage(
+            interfaceStubSource, CancellationToken);
+        await Assert.That(diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0005"])
+            .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+        await Assert.That(generated).Contains("partial interface Sample<out T, in U>\n");
+        await Assert.That(output.GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id != "CS8701"))
+            .IsEmpty()
+            .Because(string.Join("\n", output.GetDiagnostics(CancellationToken)
+                .Select(static d => d.ToString())));
+    }
+
+    // A containing type that is not partial, or is file-local,
+    // cannot be merged with at all: the generated part would
+    // conflict with it (CS0260) or declare a different type from
+    // the generated file (CS8795/CS0759). Such a method reports
+    // PT0018 and nothing is generated for it, instead of broken
+    // code with no Piet diagnostic.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_NonPartialOrFileContainingType_ReportsPT0018(CancellationToken CancellationToken)
+    {
+        string[] sources =
+        [
+            // Non-partial outer type.
+            """
+            namespace Demo;
+
+            public class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+            // Non-partial innermost containing type.
+            """
+            namespace Demo;
+
+            public partial class Outer<T>
+            {
+                public class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+            // File-local generic containing type.
+            """
+            namespace Demo;
+
+            file partial class Sample<T>
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public static partial string Run();
+            }
+            """,
+            // File-local outer type with a nested partial type.
+            """
+            namespace Demo;
+
+            file partial class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    public static partial string Run();
+                }
+            }
+            """,
+        ];
+        foreach (var source in sources)
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken, ProgramPngText());
+            await Assert.That(diagnostics.Select(static x => x.Id))
+                .IsEquivalentTo(["PT0018"])
+                .Because(string.Join("\n", diagnostics.Select(static d => d.ToString())));
+            await Assert.That(generated).DoesNotContain("partial string Run()");
+            // The only compiler errors left are CS8795 (the
+            // partial method has no implementation part) and, for
+            // a non-partial innermost type, CS0751 (a partial
+            // member must be declared within a partial type),
+            // which PT0018 explains; no CS0260/CS0759 from a
+            // mismatched generated declaration.
+            await Assert.That(output.GetDiagnostics(CancellationToken)
+                    .Where(static d => d.Severity == DiagnosticSeverity.Error && d.Id is not ("CS8795" or "CS0751")))
+                .IsEmpty()
+                .Because(string.Join("\n", output.GetDiagnostics(CancellationToken)
+                    .Select(static d => d.ToString())));
+        }
+
+        // A classic partial method (no accessibility modifier)
+        // needs no implementation part, so PT0018 is the only
+        // diagnostic of any kind.
+        const string classicSource = """
+            namespace Demo;
+
+            public class Outer
+            {
+                public partial class Inner
+                {
+                    [Esolang.Piet.GeneratePietMethod("program.png")]
+                    static partial void Run();
+                }
+            }
+            """;
+        var (classicDiagnostics, _, classicOutput) = RunCoverage(
+            classicSource, CancellationToken, ProgramPngText());
+        await Assert.That(classicDiagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0018"])
+            .Because(string.Join("\n", classicDiagnostics.Select(static d => d.ToString())));
+        await AssertNoErrors([], classicOutput, CancellationToken);
+    }
+
+    // Keyword names and generated-local collisions: the generated
+    // declaration already escaped keyword method/parameter/containing
+    // type names, but the generated body used the binder's raw names
+    // as expressions (string input @using emitted a bare `using`),
+    // and a user parameter or logger field named like a generated
+    // local (__pietBytes and friends) collided with or was shadowed
+    // by that local. Every shape below must compile with no error
+    // beyond the expected Piet diagnostic on the error-stub paths.
+    // The program reads a number and a character and outputs a byte,
+    // so the input/output delegates and locals are all emitted.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_KeywordNames_Compile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Keyword namespace segment, containing type, method,
+            // input, output, logger, and cancellation token names.
+            ($$"""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @namespace(
+                    string @using,
+                    System.IO.TextWriter @public,
+                    Microsoft.Extensions.Logging.ILogger @private,
+                    System.Threading.CancellationToken @protected);
+            }
+            """, null),
+            // Nullable string input with a keyword name (the
+            // Piet-side nullable-string normalization path).
+            ($$"""
+            #nullable enable
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string? @event);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string RunNonNullable(string @class);
+            }
+            """, null),
+            // Keyword logger field.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                readonly Microsoft.Extensions.Logging.ILogger @class = null!;
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Keyword logger primary constructor parameter.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample(
+                Microsoft.Extensions.Logging.ILogger @class)
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Contextual-keyword names, keyword reader/writer
+            // parameters, and a keyword cancellation token on the
+            // async-enumerable shape (EnumeratorCancellation).
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @record(
+                    System.IO.TextReader @in,
+                    System.IO.Pipelines.PipeWriter @out);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunPipeSync(
+                    System.IO.Pipelines.PipeReader @class,
+                    System.IO.TextWriter @event,
+                    System.Threading.CancellationToken @namespace);
+
+                // `await` is a contextual keyword: valid unescaped
+                // in the defining declaration, but a keyword in
+                // expression position inside the async generated
+                // body, so it must be escaped there.
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAwait(string await);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Collections.Generic.IAsyncEnumerable<byte>
+                    RunAsyncEnumerable(
+                        System.IO.Pipelines.PipeReader @event,
+                        System.Threading.CancellationToken @class);
+            }
+            """, null),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_GeneratedLocalCollisions_Compile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Logger field named like the generated output local:
+            // the local must not shadow the field the logger
+            // expression refers to.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                readonly Microsoft.Extensions.Logging.ILogger __pietBytes = null!;
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Parameters named like generated locals and local
+            // functions, across the sync/async/enumerable shapes.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string RunString(string __pietStringReader);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunText(
+                    string __line,
+                    System.IO.TextWriter __pietTextWriter);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunPipe(
+                    System.IO.Pipelines.PipeReader __pietPipeReader,
+                    System.IO.Pipelines.PipeWriter __pietPipeWriter);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Collections.Generic.IEnumerable<byte>
+                    RunEnumerable(
+                        string __pietByte,
+                        System.Threading.CancellationToken __pietReadNumber);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAsync(
+                        string __pietReadNumberAsync,
+                        System.Threading.CancellationToken __ct);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunLoggerCollision(
+                    string input,
+                    System.IO.TextWriter output,
+                    Microsoft.Extensions.Logging.ILogger __pietWriteByte);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void RunWriteByteParameterCollision(
+                    string input,
+                    System.IO.Pipelines.PipeWriter output,
+                    System.Threading.CancellationToken b);
+
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial System.Threading.Tasks.Task<string>
+                    RunAsyncInnerCollisions(
+                        System.IO.TextReader __lineTask,
+                        Microsoft.Extensions.Logging.ILogger __pietWriter,
+                        System.Threading.CancellationToken ___ct);
+            }
+            """, null),
+            // A containing type parameter named like a generated
+            // local, and a user type shadowing the Esolang name the
+            // generated info attribute used to be resolved through.
+            ($$"""
+            namespace Demo;
+
+            public class Esolang
+            {
+            }
+
+            public partial class Sample<__pietBytes>
+            {
+                [global::Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Logger field inherited from a base class, named like
+            // a generated local; and a primary constructor logger
+            // with the same collision.
+            ($$"""
+            namespace Demo;
+
+            public class Base
+            {
+                protected readonly Microsoft.Extensions.Logging.ILogger __pietBytes = null!;
+            }
+
+            public partial class Sample : Base
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+
+            public partial class Primary(
+                Microsoft.Extensions.Logging.ILogger __pietBytes)
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(string input);
+            }
+            """, null),
+            // Both the generated local's name and its first
+            // underscore-suffixed fallback are taken by parameters.
+            ($$"""
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string Run(
+                    string __pietBytes,
+                    System.Threading.CancellationToken __pietBytes_);
+            }
+            """, null),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+    }
+
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_KeywordNames_ErrorStubsCompile(CancellationToken CancellationToken)
+    {
+        const string ioProgram =
+            "data:text/ascii-piet;base64,dGFjYWJ2RiAgICBmZkY=";
+        (string Source, string? ExpectedDiagnostic)[] cases =
+        [
+            // Generic method with keyword names everywhere: the
+            // implementation repeats them escaped. (The program
+            // needs output the void method cannot provide, so only
+            // the hidden PT0007 may appear, no error.)
+            ($$"""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void @namespace<@using>(string @public)
+                    where @using : class;
+            }
+            """, null),
+            // Error stub: missing image with keyword names.
+            ("""
+            namespace Demo.@class;
+
+            public partial class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("missing.png")]
+                public partial string @namespace(string @using);
+            }
+            """, "PT0005"),
+            // Error stub: unsupported keyword-named return type.
+            ($$"""
+            namespace Demo;
+
+            public class @event
+            {
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial @event Run();
+            }
+            """, "PT0002"),
+            // Error stub: generic method with an unsupported
+            // parameter and a constraint naming a keyword-named
+            // type (PT0003 for the int parameter).
+            ($$"""
+            namespace Demo;
+
+            public class @event
+            {
+            }
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial void Run<T>(int value) where T : @event;
+            }
+            """, "PT0003"),
+        ];
+        await AssertKeywordCollisionCases(cases, CancellationToken);
+        // PT0018 with keyword names: nothing is generated, and the
+        // only compiler errors are the partial-method ones PT0018
+        // explains.
+        var (pt0018Diagnostics, pt0018Generated, pt0018Output) = RunCoverage(
+            $$"""
+            namespace Demo.@class;
+
+            public class @event
+            {
+                [Esolang.Piet.GeneratePietMethod("{{ioProgram}}")]
+                public partial string @namespace(string @using);
+            }
+            """,
+            CancellationToken);
+        await Assert.That(pt0018Diagnostics.Select(static x => x.Id))
+            .IsEquivalentTo(["PT0018"])
+            .Because(string.Join(
+                "\n", pt0018Diagnostics.Select(static d => d.ToString())));
+        await Assert.That(pt0018Generated).DoesNotContain("@namespace");
+        await Assert.That(pt0018Output.GetDiagnostics(CancellationToken)
+                .Where(static d => d.Severity == DiagnosticSeverity.Error
+                    && d.Id is not ("CS8795" or "CS0751")))
+            .IsEmpty()
+            .Because(string.Join(
+                "\n",
+                pt0018Output.GetDiagnostics(CancellationToken)
+                    .Select(static d => d.ToString())));
+    }
+
+    async Task AssertKeywordCollisionCases(
+        (string Source, string? ExpectedDiagnostic)[] cases,
+        CancellationToken CancellationToken)
+    {
+        foreach (var (source, expectedDiagnostic) in cases)
+        {
+            var (diagnostics, generated, output) = RunCoverage(
+                source, CancellationToken);
+            if (expectedDiagnostic is null)
+            {
+                await Assert.That(diagnostics
+                        .Where(static d => d.Severity == DiagnosticSeverity.Error))
+                    .IsEmpty()
+                    .Because(string.Join(
+                        "\n", diagnostics.Select(static d => d.ToString())));
+            }
+            else
+            {
+                await Assert.That(diagnostics.Select(static x => x.Id))
+                    .IsEquivalentTo([expectedDiagnostic])
+                    .Because(string.Join(
+                        "\n", diagnostics.Select(static d => d.ToString())));
+            }
+            // The real compilation, generated code included, must
+            // have no compiler error on top of the Piet diagnostic.
+            await AssertNoErrors([], output, CancellationToken);
+            // A dropped [EnumeratorCancellation] (CS8425) or a
+            // dropped nullable-string fallback (CS8604) would only
+            // warn, so assert those warnings away explicitly.
+            await Assert.That(output.GetDiagnostics(CancellationToken)
+                    .Where(static d => d.Id is "CS8425" or "CS8604"))
+                .IsEmpty()
+                .Because(generated);
         }
     }
 
@@ -4550,6 +6259,66 @@ public partial class Sample
                 "obj/program.piet.txt",
                 MakeTransformedText("program", MinimalLightRedPng)));
         await Assert.That(generated).Contains("partial string Run");
+    }
+
+    // LoggerUtilities carries each language's Trace log method only
+    // when a method of that language is generated: a Piet++-only
+    // compilation gets LogExecutingPlusPlus (distinct message/event
+    // id, since Piet++ op numbering differs from Piet's) and no
+    // Piet log method, and vice versa.
+    [Test]
+    [Timeout(Constant.Timeout)]
+    public async Task Generator_LoggerUtilities_OnlyForGeneratedLanguage(CancellationToken CancellationToken)
+    {
+        const string pietPlusPlusSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod(
+                    "data:text/ascii-piet++,~|",
+                    language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                public partial string Run(
+                    Microsoft.Extensions.Logging.ILogger logger);
+            }
+            """;
+        var (diagnostics, generated, output) = RunCoverage(
+            pietPlusPlusSource, CancellationToken);
+        await AssertNoErrors(diagnostics, output, CancellationToken);
+        await Assert.That(generated).Contains("LogExecutingPlusPlus");
+        await Assert.That(generated).Contains("Executing Piet++ command");
+        await Assert.That(generated).DoesNotContain("Executing Piet command");
+
+        var (pietDiagnostics, pietGenerated, pietOutput) = RunCoverage(
+            SampleSource(
+                "public partial string Run(Microsoft.Extensions.Logging.ILogger logger);"),
+            CancellationToken, ProgramPngText());
+        await AssertNoErrors(pietDiagnostics, pietOutput, CancellationToken);
+        await Assert.That(pietGenerated).Contains("Executing Piet command");
+        await Assert.That(pietGenerated).DoesNotContain("Piet++ command");
+
+        // Both languages in one compilation: both log methods.
+        const string mixedSource = """
+            namespace Demo;
+
+            public partial class Sample
+            {
+                [Esolang.Piet.GeneratePietMethod("program.png")]
+                public partial string RunPiet(
+                    Microsoft.Extensions.Logging.ILogger logger);
+
+                [Esolang.Piet.GeneratePietMethod(
+                    "data:text/ascii-piet++,~|",
+                    language: Esolang.Piet.LanguageType.PietPlusPlus)]
+                public partial string RunPietPlusPlus(
+                    Microsoft.Extensions.Logging.ILogger logger);
+            }
+            """;
+        var (mixedDiagnostics, mixedGenerated, mixedOutput) = RunCoverage(
+            mixedSource, CancellationToken, ProgramPngText());
+        await AssertNoErrors(mixedDiagnostics, mixedOutput, CancellationToken);
+        await Assert.That(mixedGenerated).Contains("Executing Piet command");
+        await Assert.That(mixedGenerated).Contains("Executing Piet++ command");
     }
 
     [Test]

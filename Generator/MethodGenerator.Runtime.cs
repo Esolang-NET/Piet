@@ -108,42 +108,99 @@ partial class MethodGenerator
                     }
                 }
 
-                private static List<Tuple<int, int>> FloodFill(
-                    byte[] codels, int width, int height, int x, int y)
+                // Counting flood fill: the interpreter only needs the
+                // block's codel count and, for each direction-pointer /
+                // codel-chooser pair, the edge codel a move leaves
+                // from. The caller allocates the generation stamps,
+                // the index queue, and the edge table once per run and
+                // reuses them for every step, so filling a block
+                // allocates nothing. Visited marks are generation
+                // stamps (no clearing pass between fills), and the
+                // extremes tracked while filling select the eight
+                // edge codels, stored in edges as (x, y) pairs indexed
+                // by (dp * 2 + cc) * 2.
+                private static int FloodFill(
+                    byte[] codels, int width, int height, int x, int y,
+                    int[] stamps, int[] queue, int[] edges,
+                    ref int generation)
                 {
                     byte color = codels[y * width + x];
-                    var visited = new bool[width * height];
-                    var result = new List<Tuple<int, int>>();
-                    var queue = new Queue<Tuple<int, int>>();
-
-                    visited[y * width + x] = true;
-                    queue.Enqueue(Tuple.Create(x, y));
-
-                    while (queue.Count > 0)
+                    if (++generation == int.MaxValue)
                     {
-                        var cell = queue.Dequeue();
-                        result.Add(cell);
-
-                        int cx = cell.Item1, cy = cell.Item2;
-                        int[] dxs = { 1, -1, 0, 0 };
-                        int[] dys = { 0, 0, 1, -1 };
-
-                        for (int d = 0; d < 4; d++)
-                        {
-                            int nx = cx + dxs[d], ny = cy + dys[d];
-                            if (nx >= 0 && nx < width && ny >= 0 && ny < height)
-                            {
-                                int idx = ny * width + nx;
-                                if (!visited[idx] && codels[idx] == color)
-                                {
-                                    visited[idx] = true;
-                                    queue.Enqueue(Tuple.Create(nx, ny));
-                                }
-                            }
-                        }
+                        global::System.Array.Clear(stamps, 0, stamps.Length);
+                        generation = 1;
                     }
 
-                    return result;
+                    int minX = x, maxX = x;
+                    int minXMinY = y, minXMaxY = y, maxXMinY = y, maxXMaxY = y;
+                    int minY = y, maxY = y;
+                    int minYMinX = x, minYMaxX = x, maxYMinX = x, maxYMaxX = x;
+
+                    int head = 0, tail = 0, count = 0;
+                    stamps[y * width + x] = generation;
+                    queue[tail++] = y * width + x;
+
+                    while (head < tail)
+                    {
+                        int index = queue[head++];
+                        count++;
+                        int cx = index % width, cy = index / width;
+
+                        if (cx > maxX) { maxX = cx; maxXMinY = cy; maxXMaxY = cy; }
+                        else if (cx == maxX)
+                        {
+                            if (cy < maxXMinY) maxXMinY = cy;
+                            if (cy > maxXMaxY) maxXMaxY = cy;
+                        }
+                        if (cx < minX) { minX = cx; minXMinY = cy; minXMaxY = cy; }
+                        else if (cx == minX)
+                        {
+                            if (cy < minXMinY) minXMinY = cy;
+                            if (cy > minXMaxY) minXMaxY = cy;
+                        }
+                        if (cy > maxY) { maxY = cy; maxYMinX = cx; maxYMaxX = cx; }
+                        else if (cy == maxY)
+                        {
+                            if (cx < maxYMinX) maxYMinX = cx;
+                            if (cx > maxYMaxX) maxYMaxX = cx;
+                        }
+                        if (cy < minY) { minY = cy; minYMinX = cx; minYMaxX = cx; }
+                        else if (cy == minY)
+                        {
+                            if (cx < minYMinX) minYMinX = cx;
+                            if (cx > minYMaxX) minYMaxX = cx;
+                        }
+
+                        if (cx + 1 < width)
+                            EnqueueIfMatch(codels, index + 1, color, stamps, queue, generation, ref tail);
+                        if (cx > 0)
+                            EnqueueIfMatch(codels, index - 1, color, stamps, queue, generation, ref tail);
+                        if (cy + 1 < height)
+                            EnqueueIfMatch(codels, index + width, color, stamps, queue, generation, ref tail);
+                        if (cy > 0)
+                            EnqueueIfMatch(codels, index - width, color, stamps, queue, generation, ref tail);
+                    }
+
+                    edges[0] = maxX; edges[1] = maxXMinY;
+                    edges[2] = maxX; edges[3] = maxXMaxY;
+                    edges[4] = maxYMaxX; edges[5] = maxY;
+                    edges[6] = maxYMinX; edges[7] = maxY;
+                    edges[8] = minX; edges[9] = minXMaxY;
+                    edges[10] = minX; edges[11] = minXMinY;
+                    edges[12] = minYMinX; edges[13] = minY;
+                    edges[14] = minYMaxX; edges[15] = minY;
+                    return count;
+                }
+
+                private static void EnqueueIfMatch(
+                    byte[] codels, int index, byte color,
+                    int[] stamps, int[] queue, int generation, ref int tail)
+                {
+                    if (stamps[index] != generation && codels[index] == color)
+                    {
+                        stamps[index] = generation;
+                        queue[tail++] = index;
+                    }
                 }
 
                 private static void ApplyRetry(int attempt, ref int dp, ref int cc)
@@ -154,48 +211,26 @@ partial class MethodGenerator
                         dp = (dp + 1) & 3;
                 }
 
-                private static Tuple<int, int> FindEdge(
-                    List<Tuple<int, int>> block,
-                    int dp, int cc)
-                {
-                    int bestX = block[0].Item1, bestY = block[0].Item2;
-                    for (int i = 1; i < block.Count; i++)
-                    {
-                        int bx = block[i].Item1, by = block[i].Item2;
-                        bool better;
-                        switch (dp)
-                        {
-                            case 0:
-                                better = bx > bestX || (bx == bestX && (cc == 0 ? by < bestY : by > bestY));
-                                break;
-                            case 1:
-                                better = by > bestY || (by == bestY && (cc == 0 ? bx > bestX : bx < bestX));
-                                break;
-                            case 2:
-                                better = bx < bestX || (bx == bestX && (cc == 0 ? by > bestY : by < bestY));
-                                break;
-                            default: // dp == 3; dp is always in 0..3
-                                better = by < bestY || (by == bestY && (cc == 0 ? bx < bestX : bx > bestX));
-                                break;
-                        }
-                        if (better) { bestX = bx; bestY = by; }
-                    }
-                    return Tuple.Create(bestX, bestY);
-                }
-
                 private static int DpDx(int dp) => dp == 0 ? 1 : (dp == 2 ? -1 : 0);
                 private static int DpDy(int dp) => dp == 1 ? 1 : (dp == 3 ? -1 : 0);
 
+                // The slide is a straight line, so it can never
+                // revisit a codel and needs no visited set; a
+                // direction pointer outside 0-3 does not move at
+                // all, which fails the slide from a white codel
+                // and has already arrived from a non-white one.
                 private static bool SlideWhite(
                     byte[] codels, int width, int height,
                     ref int x, ref int y, int dp)
                 {
+                    int dx = DpDx(dp), dy = DpDy(dp);
+                    if (dx == 0 && dy == 0) return codels[y * width + x] != 1;
                     while (true)
                     {
                         int idx = y * width + x;
                         if (codels[idx] != 1) return true;
-                        int nx = x + DpDx(dp);
-                        int ny = y + DpDy(dp);
+                        int nx = x + dx;
+                        int ny = y + dy;
                         if (nx < 0 || nx >= width || ny < 0 || ny >= height
                             || codels[ny * width + nx] == 0)
                             return false;
@@ -487,20 +522,31 @@ partial class MethodGenerator
                     int cx = 0, cy = 0;
                     var stack = new List<int>();
 
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
                     while (true)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
 
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int nx = edge.Item1 + DpDx(dp);
-                            int ny = edge.Item2 + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -529,7 +575,7 @@ partial class MethodGenerator
                                 int lDiff = ((s_light[nextColor] - s_light[blockColor]) % 3 + 3) % 3;
 
                                 ExecuteCmd(
-                                    hDiff, lDiff, blockCells.Count,
+                                    hDiff, lDiff, blockSize,
                                     stack, ref dp, ref cc,
                                     readNumber,
                                     readChar,
@@ -574,20 +620,31 @@ partial class MethodGenerator
                     int cx = 0, cy = 0;
                     var stack = new List<int>();
 
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
                     while (true)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
 
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int nx = edge.Item1 + DpDx(dp);
-                            int ny = edge.Item2 + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -616,7 +673,7 @@ partial class MethodGenerator
                                 int lDiff = ((s_light[nextColor] - s_light[blockColor]) % 3 + 3) % 3;
 
                                 (dp, cc) = await ExecuteCmdAsync(
-                                    hDiff, lDiff, blockCells.Count,
+                                    hDiff, lDiff, blockSize,
                                     stack, dp, cc,
                                     readNumberAsync, readCharAsync, writeOutput,
                                     {{useLoggingParameter}}
@@ -660,20 +717,31 @@ partial class MethodGenerator
                     int cx = 0, cy = 0;
                     var stack = new List<int>();
 
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
                     while (true)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
 
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int nx = edge.Item1 + DpDx(dp);
-                            int ny = edge.Item2 + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -705,7 +773,7 @@ partial class MethodGenerator
                                 // yield happens outside ExecuteCmd.
                                 var buffer = new List<byte>();
                                 ExecuteCmd(
-                                    hDiff, lDiff, blockCells.Count,
+                                    hDiff, lDiff, blockSize,
                                     stack, ref dp, ref cc,
                                     readNumber, readChar, buffer.Add,
                                     {{useLoggingParameter}}
@@ -752,20 +820,31 @@ partial class MethodGenerator
                     int cx = 0, cy = 0;
                     var stack = new List<int>();
 
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
                     while (true)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
 
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int nx = edge.Item1 + DpDx(dp);
-                            int ny = edge.Item2 + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -797,7 +876,7 @@ partial class MethodGenerator
                                 // yield happens outside ExecuteCmd.
                                 var buffer = new List<byte>();
                                 (dp, cc) = await ExecuteCmdAsync(
-                                    hDiff, lDiff, blockCells.Count,
+                                    hDiff, lDiff, blockSize,
                                     stack, dp, cc,
                                     readNumberAsync, readCharAsync,
                                     b => buffer.Add(b),
@@ -829,12 +908,16 @@ partial class MethodGenerator
         """);
 
         if ((features & GeneratorFeatures.UseLogging) != 0)
-            builder.AppendLine($$"""
-            
-            [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
-            {{GeneratedCodeAttributeSource}}
-            {{fileOrInternal}} static class LoggerUtilities
-            {
+        {
+            // Each language's log method is emitted only when a
+            // method of that language needs the runtime, so a
+            // Piet-only (or Piet++-only) compilation carries no
+            // dead logging code for the other language. The Piet++
+            // message and event id are distinct because its op
+            // numbering (0-31) differs from Piet's (0-17).
+            var pietLogging = (features & (GeneratorFeatures.Sync | GeneratorFeatures.Async
+                    | GeneratorFeatures.Enumerable | GeneratorFeatures.AsyncEnumerable)) != 0
+                ? """
                 private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, int, int, int, global::System.Exception?> ExecutingCommand =
                     global::Microsoft.Extensions.Logging.LoggerMessage.Define<int, int, int>(global::Microsoft.Extensions.Logging.LogLevel.Trace, 0, "Executing Piet command: op={Op}, value={Value}, index={Index}");
 
@@ -845,9 +928,35 @@ partial class MethodGenerator
                     if (logger is not global::Microsoft.Extensions.Logging.ILogger l || !l.IsEnabled(global::Microsoft.Extensions.Logging.LogLevel.Trace)) return;
                     ExecutingCommand(l, op, value, index, null);
                 }
+                """
+                : string.Empty;
+            var pietPlusPlusLogging = (features & (GeneratorFeatures.SyncPlusPlus | GeneratorFeatures.AsyncPlusPlus
+                    | GeneratorFeatures.EnumerablePlusPlus | GeneratorFeatures.AsyncEnumerablePlusPlus)) != 0
+                ? """
+                private static readonly global::System.Action<global::Microsoft.Extensions.Logging.ILogger, int, int, int, global::System.Exception?> ExecutingPlusPlusCommand =
+                    global::Microsoft.Extensions.Logging.LoggerMessage.Define<int, int, int>(global::Microsoft.Extensions.Logging.LogLevel.Trace, 1, "Executing Piet++ command: op={Op}, value={Value}, index={Index}");
+
+                [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+                public static void LogExecutingPlusPlus(global::Microsoft.Extensions.Logging.ILogger? logger, int op, int value, int index)
+                {
+                    if (logger is not global::Microsoft.Extensions.Logging.ILogger l || !l.IsEnabled(global::Microsoft.Extensions.Logging.LogLevel.Trace)) return;
+                    ExecutingPlusPlusCommand(l, op, value, index, null);
+                }
+                """
+                : string.Empty;
+            builder.AppendLine($$"""
+
+            [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+            {{GeneratedCodeAttributeSource}}
+            {{fileOrInternal}} static class LoggerUtilities
+            {
+            {{pietLogging}}
+            {{pietPlusPlusLogging}}
             }
 
         """);
+        }
         builder.AppendLine("""
         }
         """);
@@ -875,11 +984,17 @@ partial class MethodGenerator
         var needsAsyncEnumerable = (ppFeatures & GeneratorFeatures.AsyncEnumerablePlusPlus) != 0;
 
         var fileOrInternal = IsLanguageVersionAtLeastCSharp11(languageVersion) ? "file" : "internal";
-        // Piet++ runtime entrypoints accept (and ignore) the same
-        // logger/index arguments as the Piet runtime so generated
-        // call sites have one shape for both languages.
-        var withLoggingParameter = (features & GeneratorFeatures.UseLogging) != 0
+        // Piet++ runtime entrypoints accept the same logger/index
+        // arguments as the Piet runtime so generated call sites
+        // have one shape for both languages, and log each
+        // color-transition command at Trace like Piet does.
+        var enableLogging = (features & GeneratorFeatures.UseLogging) != 0;
+        var withLoggingParameter = enableLogging
             ? "global::Microsoft.Extensions.Logging.ILogger? logger = null,"
+            : string.Empty;
+        var useLoggingParameter = enableLogging ? "logger: logger," : string.Empty;
+        var callLogExecutingPlusPlus = enableLogging
+            ? "global::Esolang.Piet.__Generated.LoggerUtilities.LogExecutingPlusPlus(logger, cmd, blockSize, index);"
             : string.Empty;
         builder.AppendLine($$"""
 
@@ -934,37 +1049,99 @@ partial class MethodGenerator
                     }
                 }
 
-                private static List<Tuple<int, int>> FloodFill(
-                    byte[] codels, int width, int height, int x, int y)
+                // Counting flood fill: the interpreter only needs the
+                // block's codel count and, for each direction-pointer /
+                // codel-chooser pair, the edge codel a move leaves
+                // from. The caller allocates the generation stamps,
+                // the index queue, and the edge table once per run and
+                // reuses them for every step, so filling a block
+                // allocates nothing. Visited marks are generation
+                // stamps (no clearing pass between fills), and the
+                // extremes tracked while filling select the eight
+                // edge codels, stored in edges as (x, y) pairs indexed
+                // by (dp * 2 + cc) * 2.
+                private static int FloodFill(
+                    byte[] codels, int width, int height, int x, int y,
+                    int[] stamps, int[] queue, int[] edges,
+                    ref int generation)
                 {
                     byte color = codels[y * width + x];
-                    var visited = new bool[width * height];
-                    var result = new List<Tuple<int, int>>();
-                    var queue = new Queue<Tuple<int, int>>();
-                    visited[y * width + x] = true;
-                    queue.Enqueue(Tuple.Create(x, y));
-                    while (queue.Count > 0)
+                    if (++generation == int.MaxValue)
                     {
-                        var cell = queue.Dequeue();
-                        result.Add(cell);
-                        int cx2 = cell.Item1, cy2 = cell.Item2;
-                        int[] dxs = { 1, -1, 0, 0 };
-                        int[] dys = { 0, 0, 1, -1 };
-                        for (int d = 0; d < 4; d++)
-                        {
-                            int nx = cx2 + dxs[d], ny = cy2 + dys[d];
-                            if (nx >= 0 && nx < width && ny >= 0 && ny < height)
-                            {
-                                int idx = ny * width + nx;
-                                if (!visited[idx] && codels[idx] == color)
-                                {
-                                    visited[idx] = true;
-                                    queue.Enqueue(Tuple.Create(nx, ny));
-                                }
-                            }
-                        }
+                        global::System.Array.Clear(stamps, 0, stamps.Length);
+                        generation = 1;
                     }
-                    return result;
+
+                    int minX = x, maxX = x;
+                    int minXMinY = y, minXMaxY = y, maxXMinY = y, maxXMaxY = y;
+                    int minY = y, maxY = y;
+                    int minYMinX = x, minYMaxX = x, maxYMinX = x, maxYMaxX = x;
+
+                    int head = 0, tail = 0, count = 0;
+                    stamps[y * width + x] = generation;
+                    queue[tail++] = y * width + x;
+
+                    while (head < tail)
+                    {
+                        int index = queue[head++];
+                        count++;
+                        int cx = index % width, cy = index / width;
+
+                        if (cx > maxX) { maxX = cx; maxXMinY = cy; maxXMaxY = cy; }
+                        else if (cx == maxX)
+                        {
+                            if (cy < maxXMinY) maxXMinY = cy;
+                            if (cy > maxXMaxY) maxXMaxY = cy;
+                        }
+                        if (cx < minX) { minX = cx; minXMinY = cy; minXMaxY = cy; }
+                        else if (cx == minX)
+                        {
+                            if (cy < minXMinY) minXMinY = cy;
+                            if (cy > minXMaxY) minXMaxY = cy;
+                        }
+                        if (cy > maxY) { maxY = cy; maxYMinX = cx; maxYMaxX = cx; }
+                        else if (cy == maxY)
+                        {
+                            if (cx < maxYMinX) maxYMinX = cx;
+                            if (cx > maxYMaxX) maxYMaxX = cx;
+                        }
+                        if (cy < minY) { minY = cy; minYMinX = cx; minYMaxX = cx; }
+                        else if (cy == minY)
+                        {
+                            if (cx < minYMinX) minYMinX = cx;
+                            if (cx > minYMaxX) minYMaxX = cx;
+                        }
+
+                        if (cx + 1 < width)
+                            EnqueueIfMatch(codels, index + 1, color, stamps, queue, generation, ref tail);
+                        if (cx > 0)
+                            EnqueueIfMatch(codels, index - 1, color, stamps, queue, generation, ref tail);
+                        if (cy + 1 < height)
+                            EnqueueIfMatch(codels, index + width, color, stamps, queue, generation, ref tail);
+                        if (cy > 0)
+                            EnqueueIfMatch(codels, index - width, color, stamps, queue, generation, ref tail);
+                    }
+
+                    edges[0] = maxX; edges[1] = maxXMinY;
+                    edges[2] = maxX; edges[3] = maxXMaxY;
+                    edges[4] = maxYMaxX; edges[5] = maxY;
+                    edges[6] = maxYMinX; edges[7] = maxY;
+                    edges[8] = minX; edges[9] = minXMaxY;
+                    edges[10] = minX; edges[11] = minXMinY;
+                    edges[12] = minYMinX; edges[13] = minY;
+                    edges[14] = minYMaxX; edges[15] = minY;
+                    return count;
+                }
+
+                private static void EnqueueIfMatch(
+                    byte[] codels, int index, byte color,
+                    int[] stamps, int[] queue, int generation, ref int tail)
+                {
+                    if (stamps[index] != generation && codels[index] == color)
+                    {
+                        stamps[index] = generation;
+                        queue[tail++] = index;
+                    }
                 }
 
                 private static void ApplyRetry(int attempt, ref int dp, ref int cc)
@@ -973,38 +1150,26 @@ partial class MethodGenerator
                     else dp = (dp + 1) & 3;
                 }
 
-                private static Tuple<int, int> FindEdge(List<Tuple<int, int>> block, int dp, int cc)
-                {
-                    int bestX = block[0].Item1, bestY = block[0].Item2;
-                    for (int i = 1; i < block.Count; i++)
-                    {
-                        int bx = block[i].Item1, by = block[i].Item2;
-                        bool better;
-                        switch (dp)
-                        {
-                            case 0: better = bx > bestX || (bx == bestX && (cc == 0 ? by < bestY : by > bestY)); break;
-                            case 1: better = by > bestY || (by == bestY && (cc == 0 ? bx > bestX : bx < bestX)); break;
-                            case 2: better = bx < bestX || (bx == bestX && (cc == 0 ? by > bestY : by < bestY)); break;
-                            default: better = by < bestY || (by == bestY && (cc == 0 ? bx < bestX : bx > bestX)); break; // dp == 3; dp is always in 0..3
-                        }
-                        if (better) { bestX = bx; bestY = by; }
-                    }
-                    return Tuple.Create(bestX, bestY);
-                }
-
                 private static int DpDx(int dp) => dp == 0 ? 1 : (dp == 2 ? -1 : 0);
                 private static int DpDy(int dp) => dp == 1 ? 1 : (dp == 3 ? -1 : 0);
 
+                // The slide is a straight line, so it can never
+                // revisit a codel and needs no visited set; a
+                // direction pointer outside 0-3 does not move at
+                // all, which fails the slide from a white codel
+                // and has already arrived from a non-white one.
                 private static bool SlideWhite(
                     byte[] codels, int width, int height,
                     ref int x, ref int y, int dp)
                 {
+                    int dx = DpDx(dp), dy = DpDy(dp);
+                    if (dx == 0 && dy == 0) return codels[y * width + x] != White;
                     while (true)
                     {
                         int idx = y * width + x;
                         if (codels[idx] != White) return true;
-                        int nx = x + DpDx(dp);
-                        int ny = y + DpDy(dp);
+                        int nx = x + dx;
+                        int ny = y + dy;
                         if (nx < 0 || nx >= width || ny < 0 || ny >= height
                             || codels[ny * width + nx] == Black)
                             return false;
@@ -1036,23 +1201,37 @@ partial class MethodGenerator
                 private static void ExecuteCore(
                     byte[] codels, int width, int height,
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
-                    CancellationToken cancellationToken)
+                    {{withLoggingParameter}}
+                    int index = 0,
+                    CancellationToken cancellationToken = default)
                 {
                     int dp = 0, cc = 0, cx = 0, cy = 0;
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int x = edge.Item1, y = edge.Item2;
-                            int nx = x + DpDx(dp), ny = y + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -1073,6 +1252,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 switch (cmd)
                                 {
                                     case 0: break;
@@ -1090,7 +1270,7 @@ partial class MethodGenerator
                                         if (currentStack.Count >= 2) { var a = Pop(currentStack); var b = Pop(currentStack); currentStack.Add(PietPlusPlusValue.FromInt(b.IntVal + a.IntVal)); }
                                         break;
                                     case 4:
-                                        currentStack.Add(PietPlusPlusValue.FromInt(blockCells.Count));
+                                        currentStack.Add(PietPlusPlusValue.FromInt(blockSize));
                                         break;
                                     case 5:
                                         if (currentStack.Count >= 2) { int rolls = Pop(currentStack).IntVal; int depth = Pop(currentStack).IntVal; if (depth > 0 && depth <= currentStack.Count) Roll(currentStack, depth, rolls); }
@@ -1184,7 +1364,10 @@ partial class MethodGenerator
                     Func<int?> readNumber, Func<int?> readChar, Action<byte> writeOutput,
                     {{withLoggingParameter}}
                     int index = 0, CancellationToken cancellationToken = default)
-                    => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput, cancellationToken);
+                    => ExecuteCore(codels, width, height, readNumber, readChar, writeOutput,
+                        {{useLoggingParameter}}
+                        index: index,
+                        cancellationToken: cancellationToken);
 
         """);
 
@@ -1199,7 +1382,10 @@ partial class MethodGenerator
                 {
                     var bytes = new List<byte>();
                     ExecuteCore(codels, width, height, readNumber, readChar,
-                        b => bytes.Add(b), cancellationToken);
+                        b => bytes.Add(b),
+                        {{useLoggingParameter}}
+                        index: index,
+                        cancellationToken: cancellationToken);
                     return bytes;
                 }
 
@@ -1220,17 +1406,29 @@ partial class MethodGenerator
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int x = edge.Item1, y = edge.Item2;
-                            int nx = x + DpDx(dp), ny = y + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -1251,6 +1449,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 switch (cmd)
                                 {
                                     case 0: break;
@@ -1265,7 +1464,7 @@ partial class MethodGenerator
                                         if (currentStack.Count >= 2) { var a = Pop(currentStack); var b = Pop(currentStack); currentStack.Add(PietPlusPlusValue.FromInt(b.IntVal + a.IntVal)); }
                                         break;
                                     case 4:
-                                        currentStack.Add(PietPlusPlusValue.FromInt(blockCells.Count));
+                                        currentStack.Add(PietPlusPlusValue.FromInt(blockSize));
                                         break;
                                     case 5:
                                         if (currentStack.Count >= 2) { int rolls = Pop(currentStack).IntVal; int depth = Pop(currentStack).IntVal; if (depth > 0 && depth <= currentStack.Count) Roll(currentStack, depth, rolls); }
@@ -1372,17 +1571,29 @@ partial class MethodGenerator
                     var parentStacks = new Stack<List<PietPlusPlusValue>>();
                     var currentStack = new List<PietPlusPlusValue>();
 
-                    while (!cancellationToken.IsCancellationRequested)
+                    // Flood-fill scratch, allocated once per run and
+                    // reused by every step (see FloodFill). The
+                    // cancellation check comes first so an
+                    // already-cancelled run allocates nothing.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var floodStamps = new int[width * height];
+                    var floodQueue = new int[width * height];
+                    var floodEdges = new int[16];
+                    int floodGeneration = 0;
+
+                    while (true)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         byte blockColor = codels[cy * width + cx];
-                        var blockCells = FloodFill(codels, width, height, cx, cy);
+                        int blockSize = FloodFill(codels, width, height, cx, cy,
+                            floodStamps, floodQueue, floodEdges, ref floodGeneration);
                         bool moved = false;
 
                         for (int attempt = 0; attempt < 8; attempt++)
                         {
-                            var edge = FindEdge(blockCells, dp, cc);
-                            int x = edge.Item1, y = edge.Item2;
-                            int nx = x + DpDx(dp), ny = y + DpDy(dp);
+                            int edgeIndex = (dp * 2 + cc) * 2;
+                            int nx = floodEdges[edgeIndex] + DpDx(dp);
+                            int ny = floodEdges[edgeIndex + 1] + DpDy(dp);
 
                             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                                 || codels[ny * width + nx] == Black)
@@ -1403,6 +1614,7 @@ partial class MethodGenerator
                             if (blockColor != Black && blockColor != White && nextColor != Black && nextColor != White)
                             {
                                 int cmd = ComputeCmd(blockColor, nextColor);
+                                {{callLogExecutingPlusPlus}}
                                 byte? outByte = null;
                                 switch (cmd)
                                 {
@@ -1418,7 +1630,7 @@ partial class MethodGenerator
                                         if (currentStack.Count >= 2) { var a = Pop(currentStack); var b = Pop(currentStack); currentStack.Add(PietPlusPlusValue.FromInt(b.IntVal + a.IntVal)); }
                                         break;
                                     case 4:
-                                        currentStack.Add(PietPlusPlusValue.FromInt(blockCells.Count));
+                                        currentStack.Add(PietPlusPlusValue.FromInt(blockSize));
                                         break;
                                     case 5:
                                         if (currentStack.Count >= 2) { int rolls = Pop(currentStack).IntVal; int depth = Pop(currentStack).IntVal; if (depth > 0 && depth <= currentStack.Count) Roll(currentStack, depth, rolls); }

@@ -252,6 +252,20 @@ jobs:
           unzip -l "$mcp_pointer" | grep -F ".mcp/server.json"
           unzip -p "$mcp_pointer" "tools/any/any/DotnetToolSettings.xml" | grep -F "dotnet-piet-mcp.linux-x64"
           unzip -p "$mcp_pointer" "*.nuspec" | grep -F "McpServer"
+          # Symbol packages must keep being produced for the
+          # libraries that ship PDBs; nothing else in PR CI would
+          # notice if snupkg generation silently stopped. (The
+          # Generator and the RID-less tool pointer packages have
+          # no symbols by design.)
+          for pkg in Esolang.Piet.Parser Esolang.Piet.Processor; do
+            snupkg=$(find artifacts -maxdepth 1 -type f -name "${pkg}.*.snupkg" | head -n 1)
+            if [ -z "$snupkg" ]; then
+              echo "Missing symbol package for ${pkg} in artifacts/"
+              ls artifacts/
+              exit 1
+            fi
+            echo "Symbol package OK: $snupkg"
+          done
 
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -284,6 +298,20 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      - name: Add GitHub Packages NuGet source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+              --name github \
+              --username "${{ github.actor }}" \
+              --password "$GITHUB_TOKEN" \
+              --store-password-in-clear-text
+          fi
 
       # Coverage is measured in Debug (implicit configuration) on
       # net11.0 and merged as a union over all test projects, because

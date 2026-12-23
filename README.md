@@ -2,7 +2,7 @@
 
 [![.NET](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml)
 
-> This document describes 4.0.1. The `step` debugging command,
+> This document describes 4.2.0. The `step` debugging command,
 > state tokens, the MCP `piet_step`/`piet_parse` tools, and the
 > `PietContext` step/state APIs are new in 4.0.0 and are not
 > available in 3.2.2 or earlier.
@@ -58,13 +58,13 @@ Processor/CLI/MCP surfaces: a compile-time-embedded program sits
 inside the application's own trust boundary, so generated methods
 have no step counting or step limit, no step events, no state
 capture or state tokens, and no resource limits, and their state
-is observable only through `ILogger` `Trace` logs (Piet color
-transitions only). For bounded execution, state inspection, or
+is observable only through `ILogger` `Trace` logs (Piet and
+Piet++ color transitions). For bounded execution, state inspection, or
 resuming from a state token, use `Esolang.Piet.Processor`,
-`dotnet-piet step`, or the MCP `piet_step`/`piet_run` tools. See
+`dotnet-piet step`, or the MCP `piet_step`/`piet_run`/`piet_state` tools. See
 [Generated runtime scope](./Generator/README.md#generated-runtime-scope)
-for the full list, including the output/cancellation semantic
-differences.
+for the full list, including the output semantic differences and
+the cancellation behavior.
 
 ### Generator Signatures
 
@@ -76,7 +76,9 @@ differences.
 | Output parameter (at most one) | `TextWriter`, `PipeWriter` |
 | Other parameters | `CancellationToken`, `ILogger` / `ILogger<T>` (a logger can also come from a primary-constructor parameter or a field) |
 
-`byte[]` / `byte[]?` input is not supported. See the
+`byte[]` / `byte[]?` input is not supported. The containing
+type may be generic and/or nested, and the method itself may
+also be generic (new in 4.2.0). See the
 [Generator README](./Generator/README.md#supported-method-signatures)
 for the combination rules.
 
@@ -100,8 +102,14 @@ dotnet tool install -g dotnet-piet
 dotnet tool install -g dotnet-piet-mcp
 ```
 
-These commands install the latest stable release (4.0.1); no
-`--prerelease` flag is needed.
+These commands install the latest stable release (4.2.0); no
+`--prerelease` flag is needed. GitHub Releases also carry
+standalone Native AOT executable zips and, for `dotnet-piet-mcp`,
+MCP Bundles (`.mcpb`, one per RID: win-x64, linux-x64, osx-x64,
+osx-arm64) for MCP clients that install servers from bundles;
+see the [dotnet-piet-mcp README](./Interpreter.Mcp/README.md#install).
+On a platform or architecture without a bundle, use
+`dnx dotnet-piet-mcp` instead.
 
 ## Choose Package
 
@@ -110,7 +118,7 @@ These commands install the latest stable release (4.0.1); no
 | Generate C# methods from Piet/Piet++ at compile time | Esolang.Piet.Generator |
 | Parse source into a Piet program | Esolang.Piet.Parser |
 | Execute Piet/Piet++ in-process | Esolang.Piet.Processor |
-| Run Piet/Piet++ from CLI (including `step` debugging and state-token resume) | dotnet-piet |
+| Run Piet/Piet++ from CLI (including `step` debugging, state-token resume, and `state` token inspection) | dotnet-piet |
 | Run Piet/Piet++ from AI agents (MCP) | dotnet-piet-mcp |
 
 ## Piet++ Formats

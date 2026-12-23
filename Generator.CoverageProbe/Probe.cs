@@ -149,6 +149,27 @@ public static partial class PietPlusPlusProbe
     [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
     public static partial void RunSyncWithLogger(TextWriter output, ILogger logger);
 
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial string RunSyncWithCancellation(CancellationToken cancellationToken);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial IEnumerable<byte> RunEnumerableWithCancellation(CancellationToken cancellationToken);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial Task<string> RunAsyncWithLogger(ILogger logger, CancellationToken cancellationToken = default);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial IEnumerable<byte> RunEnumerableWithLogger(ILogger logger);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial IAsyncEnumerable<byte> RunAsyncEnumerableWithLogger(ILogger logger, CancellationToken cancellationToken = default);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial void RunSyncWithLoggerAndCancellation(TextWriter output, ILogger logger, CancellationToken cancellationToken);
+
+    [GeneratePietMethod(ProgramA, language: LanguageType.PietPlusPlus)]
+    public static partial IEnumerable<byte> RunEnumerableWithLoggerAndCancellation(ILogger logger, CancellationToken cancellationToken);
+
     [GeneratePietMethod(ProgramC, language: LanguageType.PietPlusPlus)]
     public static partial string RunAllCommands(string input);
 

@@ -19,9 +19,6 @@ public sealed class PietProcessorTests
     static readonly MethodInfo SlideWhiteMethod = typeof(PietProcessor)
         .GetMethod("SlideWhite", BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    static readonly MethodInfo FindEdgeMethod = typeof(PietProcessor)
-        .GetMethod("FindEdge", BindingFlags.NonPublic | BindingFlags.Static)!;
-
     [Test]
     public async Task Constructor_StoresProgram()
     {
@@ -273,16 +270,8 @@ public sealed class PietProcessorTests
         slideResult = (bool)SlideWhiteMethod.Invoke(null, slideArgs)!;
         await Assert.That(slideResult).IsFalse();
 
-        var block = new List<(int x, int y)> { (0, 0), (2, 0), (1, 1) };
-        var edge0 = ((int x, int y))FindEdgeMethod.Invoke(null, [block, 0, 0])!;
-        var edge1 = ((int x, int y))FindEdgeMethod.Invoke(null, [block, 1, 1])!;
-        var edge2 = ((int x, int y))FindEdgeMethod.Invoke(null, [block, 2, 0])!;
-        var edge3 = ((int x, int y))FindEdgeMethod.Invoke(null, [block, 3, 1])!;
-
-        await Assert.That(edge0).IsEqualTo((2, 0));
-        await Assert.That(edge1).IsEqualTo((1, 1));
-        await Assert.That(edge2).IsEqualTo((0, 0));
-        await Assert.That(edge3).IsEqualTo((2, 0));
+        // Edge selection over a filled block is covered by
+        // FloodFillScratchTests.
     }
 
     static void InvokeExecuteCommand(int commandIndex, int blockSize, List<int> stack,

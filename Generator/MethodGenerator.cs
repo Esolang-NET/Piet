@@ -89,6 +89,137 @@ public partial class MethodGenerator : IIncrementalGenerator
         public string Source { get; } = source;
     }
 
+    // The names of the locals and local functions EmitBody declares
+    // in the generated method body. A user parameter named like one
+    // of them (__pietBytes, __pietReadNumber, ...) would collide
+    // with the declaration (CS0136), and a logger field or primary
+    // constructor parameter with such a name would be shadowed by
+    // the local, so the logger expression would silently refer to
+    // the local instead. Each name is therefore allocated against
+    // every name already in scope in the generated body: the method
+    // parameters, and for every containing
+    // type (and its base types) the type parameters, member names,
+    // and constructor parameter names (the primary constructor
+    // parameter a logger expression may name). Colliding names gain
+    // trailing underscores until they are unique; with no collision
+    // the historical names are emitted unchanged.
+    sealed class GeneratedLocalNames
+    {
+        readonly HashSet<string> usedNames = [];
+
+        public GeneratedLocalNames(
+            IMethodSymbol methodSymbol, MethodSignatureBinding binding)
+        {
+            // Seed the binder-provided names directly too, so no
+            // generated local can shadow the input/output/logger/
+            // cancellation-token expression even if binder
+            // resolution ever diverges from the type-chain walk.
+            foreach (var binderName in new[]
+            {
+                binding.InputExpression,
+                binding.OutputExpression,
+                binding.LoggerExpression,
+                binding.CancellationTokenName,
+            })
+            {
+                if (binderName is not null)
+                    usedNames.Add(UnescapeIdentifier(binderName));
+            }
+            foreach (var parameter in methodSymbol.Parameters)
+                usedNames.Add(parameter.Name);
+            // A generated local may not share a name with a method
+            // type parameter either (CS0412), so a type parameter
+            // named e.g. __pietBytes forces the suffixed fallback.
+            foreach (var typeParameter in methodSymbol.TypeParameters)
+                usedNames.Add(typeParameter.Name);
+            foreach (var containingType in GetContainingTypeChain(methodSymbol.ContainingType))
+            {
+                for (INamedTypeSymbol? type = containingType; type is not null; type = type.BaseType)
+                {
+                    CollectTypeNames(type);
+                    foreach (var interfaceType in type.AllInterfaces)
+                        CollectTypeNames(interfaceType);
+                }
+            }
+
+            void CollectTypeNames(INamedTypeSymbol type)
+            {
+                foreach (var typeParameter in type.TypeParameters)
+                    usedNames.Add(typeParameter.Name);
+                foreach (var member in type.GetMembers())
+                    usedNames.Add(member.Name);
+                foreach (var constructor in type.Constructors)
+                {
+                    foreach (var parameter in constructor.Parameters)
+                        usedNames.Add(parameter.Name);
+                }
+            }
+            StringReader = Allocate("__pietStringReader");
+            ReadNumber = Allocate("__pietReadNumber");
+            ReadChar = Allocate("__pietReadChar");
+            ReadNumberAsync = Allocate("__pietReadNumberAsync");
+            ReadCharAsync = Allocate("__pietReadCharAsync");
+            ReadNumberAsyncAwaited = Allocate("__pietReadNumberAsyncAwaited");
+            TextReader = Allocate("__pietTextReader");
+            PipeReader = Allocate("__pietPipeReader");
+            Bytes = Allocate("__pietBytes");
+            TextWriter = Allocate("__pietTextWriter");
+            PipeWriter = Allocate("__pietPipeWriter");
+            WriteByte = Allocate("__pietWriteByte");
+            Writer = Allocate("__pietWriter");
+            Byte = Allocate("__pietByte");
+            Line = Allocate("__line");
+            LineTask = Allocate("__lineTask");
+            Number = Allocate("__n");
+            Char = Allocate("__ch");
+            Ct = Allocate("__ct");
+            CtAwaited = Allocate("___ct");
+            Result = Allocate("__result");
+            Buffer = Allocate("__buffer");
+            Newline = Allocate("__newline");
+            Text = Allocate("__text");
+            First = Allocate("__first");
+            Position = Allocate("__pos");
+            WriteByteParameter = Allocate("b");
+        }
+
+        string Allocate(string baseName)
+        {
+            var name = baseName;
+            while (!usedNames.Add(name))
+                name += "_";
+            return name;
+        }
+
+        public string StringReader { get; }
+        public string ReadNumber { get; }
+        public string ReadChar { get; }
+        public string ReadNumberAsync { get; }
+        public string ReadCharAsync { get; }
+        public string ReadNumberAsyncAwaited { get; }
+        public string TextReader { get; }
+        public string PipeReader { get; }
+        public string Bytes { get; }
+        public string TextWriter { get; }
+        public string PipeWriter { get; }
+        public string WriteByte { get; }
+        public string Writer { get; }
+        public string Byte { get; }
+        public string Line { get; }
+        public string LineTask { get; }
+        public string Number { get; }
+        public string Char { get; }
+        public string Ct { get; }
+        public string CtAwaited { get; }
+        public string Result { get; }
+        public string Buffer { get; }
+        public string Newline { get; }
+        public string Text { get; }
+        public string First { get; }
+        public string Position { get; }
+        public string WriteByteParameter { get; }
+    }
+
     readonly struct AdditionalImageFile(
         string path,
         string? text,
@@ -294,11 +425,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 currentLanguageVersion.ToString()));
         }
 
-        var ns = methodSymbol.ContainingNamespace?.IsGlobalNamespace == false
-            ? methodSymbol.ContainingNamespace.ToDisplayString()
-            : null;
-
-        var partialTypeDeclaration = GetPartialTypeDeclaration(methodSymbol.ContainingType);
+        var ns = FormatNamespace(methodSymbol.ContainingNamespace);
+        var declarationModifiers = FormatDeclarationModifiers(methodSymbol, methodSyntax, isAsync: false);
 
         if (source.Attributes[0].ConstructorArguments.FirstOrDefault().Value is not string imagePath || string.IsNullOrWhiteSpace(imagePath))
         {
@@ -308,8 +436,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol.Name));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -327,8 +455,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSymbol.Name));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -336,6 +464,18 @@ public partial class MethodGenerator : IIncrementalGenerator
                 DiagnosticDescriptors.MethodMustBePartial.Id,
                 $"Method {methodSymbol.Name} must be declared as partial"
             );
+        }
+
+        // After the PT0013 check, so a non-partial method keeps
+        // reporting PT0013 first even in a non-partial type.
+        if (FindUnsupportedContainingType(methodSymbol.ContainingType) is { } unsupportedContainingType)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.ContainingTypeMustBePartial,
+                methodSyntax.Identifier.GetLocation(),
+                unsupportedContainingType.ToDisplayString(),
+                methodSymbol.Name));
+            return (new EmittedMethod(string.Empty), GeneratorFeatures.None);
         }
 
         var resolvedImageFileOrNull = TryResolveImagePath(
@@ -356,8 +496,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 dataUrlErrorDetail));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -375,8 +515,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 null,
                 projectDirectory,
                 null,
@@ -473,22 +613,33 @@ public partial class MethodGenerator : IIncrementalGenerator
             }
         }
 
-        if (methodSymbol.TypeParameters.Length > 0)
+        // The binder binds by return type alone, so a ref / ref
+        // readonly return of a supported type (ref int) would
+        // otherwise generate a body returning a value from a
+        // by-reference method. Reject it as an unsupported return
+        // type, matching the Whitespace generator.
+        if (methodSymbol.ReturnsByRef || methodSymbol.ReturnsByRefReadonly)
         {
+            // Name the by-reference return as written, so the
+            // diagnostic does not call a supported type (int)
+            // unsupported.
+            var returnTypeDisplayString =
+                (methodSymbol.ReturnsByRefReadonly ? "ref readonly " : "ref ")
+                + methodSymbol.ReturnType.ToDisplayString();
             context.ReportDiagnostic(Diagnostic.Create(
-                DiagnosticDescriptors.InvalidParameter,
+                DiagnosticDescriptors.InvalidReturnType,
                 methodSyntax.Identifier.GetLocation(),
-                methodSymbol.Name));
+                returnTypeDisplayString));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
                 null,
-                DiagnosticDescriptors.InvalidParameter.Id,
-                "Invalid parameter"
+                DiagnosticDescriptors.InvalidReturnType.Id,
+                string.Format(DiagnosticDescriptors.InvalidReturnType.MessageFormat.ToString(), returnTypeDisplayString)
             );
         }
 
@@ -502,8 +653,8 @@ public partial class MethodGenerator : IIncrementalGenerator
             context.ReportDiagnostic(Diagnostic.Create(descriptor, parameter.Locations[0], typeDisplayString));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -523,8 +674,8 @@ public partial class MethodGenerator : IIncrementalGenerator
             context.ReportDiagnostic(Diagnostic.Create(descriptor, location, messageArgs));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -547,8 +698,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -565,8 +716,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -587,8 +738,8 @@ public partial class MethodGenerator : IIncrementalGenerator
                 imagePath));
             return EmitErrorMethod(
                 methodSymbol,
+                declarationModifiers,
                 ns,
-                partialTypeDeclaration,
                 resolvedImageFile,
                 projectDirectory,
                 codelSize,
@@ -633,15 +784,11 @@ public partial class MethodGenerator : IIncrementalGenerator
                 methodSyntax.Identifier.GetLocation()));
         }
 
-        var containingTypeName = methodSymbol.ContainingType.Name;
-        var staticModifier = methodSymbol.IsStatic ? " static" : string.Empty;
-        var asyncModifier = binding.IsAsync ? " async" : string.Empty;
-        var accessibility = GetAccessibility(methodSymbol.DeclaredAccessibility);
         var parameterList = string.Join(", ", methodSymbol.Parameters.Select(p =>
         {
             if (binding.IsAsyncEnumerable
-                && binding.CancellationTokenName is not null
-                && string.Equals(p.Name, binding.CancellationTokenName, StringComparison.Ordinal))
+                && binding.CancellationTokenName is { } cancellationTokenName
+                && BinderNameMatches(p.Name, cancellationTokenName))
             {
                 return "[global::System.Runtime.CompilerServices.EnumeratorCancellation] " + FormatParameter(p);
             }
@@ -649,26 +796,20 @@ public partial class MethodGenerator : IIncrementalGenerator
         }));
 
         var code = new StringBuilder();
-        if (ns is not null)
-        {
-            code.Append("namespace ").Append(ns).AppendLine(" {");
-            code.AppendLine();
-        }
-
-        code.Append(partialTypeDeclaration).Append(' ').Append(containingTypeName).AppendLine();
-        code.AppendLine("{");
+        var indent = AppendContainingTypeOpening(code, ns, methodSymbol.ContainingType);
         // 使用データを表す属性
-        code.Append("    ");
+        code.Append(indent);
         AddGeneratedPietInfo(resolvedImageFile, codelSize, program, projectDirectory, code);
         if (!HasGeneratedCodeAttribute(methodSymbol))
         {
-            code.Append("    ").AppendLine(GeneratedCodeAttributeSource);
+            code.Append(indent).AppendLine(GeneratedCodeAttributeSource);
         }
-        var returnType = methodSymbol.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        code.Append("    ").Append(accessibility).Append(staticModifier).Append(asyncModifier).Append(" partial ").Append(returnType).Append(' ')
-            .Append(methodSymbol.Name).Append('(').Append(parameterList).AppendLine(")");
+        code.Append(indent).Append(FormatDeclarationModifiers(methodSymbol, methodSyntax, binding.IsAsync)).Append(' ')
+            .Append(FormatReturnType(methodSymbol)).Append(' ')
+            .Append(EscapeIdentifier(methodSymbol.Name)).Append(FormatTypeParameterList(methodSymbol))
+            .Append('(').Append(parameterList).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
 
-        code.AppendLine("    {");
+        code.Append(indent).AppendLine("{");
 
         EmitBody(
             code,
@@ -684,12 +825,8 @@ public partial class MethodGenerator : IIncrementalGenerator
             language
         );
 
-        code.AppendLine("    }");
-        code.AppendLine("}");
-        if (ns is not null)
-        {
-            code.AppendLine("}");
-        }
+        code.Append(indent).AppendLine("}");
+        AppendContainingTypeClosing(code, ns, methodSymbol.ContainingType);
 
         var generatorFeatures = GetGeneratorFeatures(binding, language);
         if (binding.LoggerExpression is not null)
@@ -784,10 +921,24 @@ public partial class MethodGenerator : IIncrementalGenerator
             LanguageType language = LanguageType.Piet
         )
     {
-        var ctName = binding.CancellationTokenName ?? "default(global::System.Threading.CancellationToken)";
+        // The binder hands back raw symbol names; a keyword-named
+        // parameter, logger field, or primary constructor parameter
+        // (@using, @class) must be verbatim-escaped before it is
+        // emitted as an expression, or the generated body does not
+        // parse. EscapeIdentifier leaves an already-escaped name
+        // unchanged, so this stays correct if the binder starts
+        // escaping names itself.
+        var names = new GeneratedLocalNames(methodSymbol, binding);
+        var ctName = binding.CancellationTokenName is { } cancellationTokenName
+            ? EscapeIdentifier(cancellationTokenName)
+            : "default(global::System.Threading.CancellationToken)";
         // `cancellationToken: {cName}`
         var ctParameter = $"cancellationToken: {ctName}";
-        var loggerExpr = binding.LoggerExpression ?? "null";
+        var loggerExpr = binding.LoggerExpression is { } loggerExpression
+            ? EscapeIdentifier(loggerExpression)
+            : "null";
+        var inputExpression = EscapeIdentifier(binding.InputExpression ?? string.Empty);
+        var outputExpression = EscapeIdentifier(binding.OutputExpression ?? string.Empty);
         // `logger: {loggerExpr}` or string.Empty
         var logParameter = binding.LoggerExpression is not null ? $"logger: {loggerExpr}," : string.Empty;
 
@@ -818,20 +969,20 @@ public partial class MethodGenerator : IIncrementalGenerator
         var readNumberExpr = !mightUseInputNumber ? nullReadExpr
             : binding.InputKind == MethodInputKind.None
                 ? runtimeClass + (isAsync ? ".ThrowRequiredInputAsync" : ".ThrowRequiredInput")
-                : isAsync ? "__pietReadNumberAsync" : "__pietReadNumber";
+                : isAsync ? names.ReadNumberAsync : names.ReadNumber;
         var readCharExpr = !mightUseInputChar ? nullReadExpr
             : binding.InputKind == MethodInputKind.None
                 ? runtimeClass + (isAsync ? ".ThrowRequiredInputAsync" : ".ThrowRequiredInput")
-                : isAsync ? "__pietReadCharAsync" : "__pietReadChar";
+                : isAsync ? names.ReadCharAsync : names.ReadChar;
         var writeExpr = !mightUseOutput ? "null!"
-            : binding.OutputKind == MethodOutputKind.ReturnString ? "__pietBytes.Add"
-            : binding.HasExplicitOutput ? "__pietWriteByte"
+            : binding.OutputKind == MethodOutputKind.ReturnString ? names.Bytes + ".Add"
+            : binding.HasExplicitOutput ? names.WriteByte
             : runtimeClass + ".ThrowRequiredOutput";
         var stringReturnStatement = mightUseOutput
-            ? "return global::System.Text.Encoding.UTF8.GetString(__pietBytes.ToArray());"
+            ? $"return global::System.Text.Encoding.UTF8.GetString({names.Bytes}.ToArray());"
             : "return string.Empty;";
         var enumerableBody = mightUseOutput
-            ? "{\n                    yield return __pietByte;\n                }"
+            ? "{\n                    yield return " + names.Byte + ";\n                }"
             : "{ }\n                yield break;";
 
         // ------------------------------------------------------------
@@ -856,227 +1007,227 @@ public partial class MethodGenerator : IIncrementalGenerator
         {
             case { InputKind: MethodInputKind.String } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                var __pietStringReader = new global::System.IO.StringReader({{stringInputExpression}});
+                var {{names.StringReader}} = new global::System.IO.StringReader({{stringInputExpression}});
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                int? __pietReadNumber()
+                int? {{names.ReadNumber}}()
                 {
-                    var __line = __pietStringReader.ReadLine();
-                    if (__line is null) return null;
-                    return int.TryParse(__line, out var __n) ? __n : (int?)null;
+                    var {{names.Line}} = {{names.StringReader}}.ReadLine();
+                    if ({{names.Line}} is null) return null;
+                    return int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                int? __pietReadChar()
+                int? {{names.ReadChar}}()
                 {
-                    var __ch = __pietStringReader.Read();
-                    return __ch < 0 ? (int?)null : __ch;
+                    var {{names.Char}} = {{names.StringReader}}.Read();
+                    return {{names.Char}} < 0 ? (int?)null : {{names.Char}};
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.String } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                var __pietStringReader = new global::System.IO.StringReader({{stringInputExpression}});
+                var {{names.StringReader}} = new global::System.IO.StringReader({{stringInputExpression}});
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
+                global::System.Threading.Tasks.ValueTask<int?> {{names.ReadNumberAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
-                    var __line = __pietStringReader.ReadLine();
-                    if (__line is null) return new((int?)null);
-                    return new(int.TryParse(__line, out var __n) ? __n : (int?)null);
+                    var {{names.Line}} = {{names.StringReader}}.ReadLine();
+                    if ({{names.Line}} is null) return new((int?)null);
+                    return new(int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null);
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
+                global::System.Threading.Tasks.ValueTask<int?> {{names.ReadCharAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
-                    var __ch = __pietStringReader.Read();
-                    return new(__ch < 0 ? (int?)null : __ch);
+                    var {{names.Char}} = {{names.StringReader}}.Read();
+                    return new({{names.Char}} < 0 ? (int?)null : {{names.Char}});
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+                global::System.IO.TextReader {{names.TextReader}} = ({{inputExpression}} ?? global::System.IO.TextReader.Null);
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                int? __pietReadNumber()
+                int? {{names.ReadNumber}}()
                 {
-                    var __line = __pietTextReader.ReadLine();
-                    if (__line is null) return null;
-                    return int.TryParse(__line, out var __n) ? __n : (int?)null;
+                    var {{names.Line}} = {{names.TextReader}}.ReadLine();
+                    if ({{names.Line}} is null) return null;
+                    return int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                int? __pietReadChar()
+                int? {{names.ReadChar}}()
                 {
-                    var __ch = __pietTextReader.Read();
-                    return __ch < 0 ? (int?)null : __ch;
+                    var {{names.Char}} = {{names.TextReader}}.Read();
+                    return {{names.Char}} < 0 ? (int?)null : {{names.Char}};
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.TextReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                global::System.IO.TextReader __pietTextReader = ({{binding.InputExpression}} ?? global::System.IO.TextReader.Null);
+                global::System.IO.TextReader {{names.TextReader}} = ({{inputExpression}} ?? global::System.IO.TextReader.Null);
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
+                global::System.Threading.Tasks.ValueTask<int?> {{names.ReadNumberAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
             #if NET7_0_OR_GREATER
-                    var __lineTask = __pietTextReader.ReadLineAsync(__ct);
-                    if (__lineTask.IsCompletedSuccessfully)
+                    var {{names.LineTask}} = {{names.TextReader}}.ReadLineAsync({{names.Ct}});
+                    if ({{names.LineTask}}.IsCompletedSuccessfully)
                     {
-                        var __line = __lineTask.Result;
-                        if (__line is null) return new((int?)null);
-                        return new(int.TryParse(__line, out var __n) ? __n : (int?)null);
+                        var {{names.Line}} = {{names.LineTask}}.Result;
+                        if ({{names.Line}} is null) return new((int?)null);
+                        return new(int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null);
                     }
-                    return __pietReadNumberAsyncAwaited(__ct);
+                    return {{names.ReadNumberAsyncAwaited}}({{names.Ct}});
 
-                    async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited(global::System.Threading.CancellationToken ___ct)
+                    async global::System.Threading.Tasks.ValueTask<int?> {{names.ReadNumberAsyncAwaited}}(global::System.Threading.CancellationToken {{names.CtAwaited}})
                     {
-                        var __line = await __pietTextReader.ReadLineAsync(___ct).ConfigureAwait(false);
-                        if (__line is null) return null;
-                        return int.TryParse(__line, out var __n) ? __n : (int?)null;
+                        var {{names.Line}} = await {{names.TextReader}}.ReadLineAsync({{names.CtAwaited}}).ConfigureAwait(false);
+                        if ({{names.Line}} is null) return null;
+                        return int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                     }
             #else
-                    return __pietReadNumberAsyncAwaited();
+                    return {{names.ReadNumberAsyncAwaited}}();
 
-                    async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsyncAwaited()
+                    async global::System.Threading.Tasks.ValueTask<int?> {{names.ReadNumberAsyncAwaited}}()
                     {
-                        var __line = await __pietTextReader.ReadLineAsync().ConfigureAwait(false);
-                        if (__line is null) return null;
-                        return int.TryParse(__line, out var __n) ? __n : (int?)null;
+                        var {{names.Line}} = await {{names.TextReader}}.ReadLineAsync().ConfigureAwait(false);
+                        if ({{names.Line}} is null) return null;
+                        return int.TryParse({{names.Line}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                     }
             #endif
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
+                global::System.Threading.Tasks.ValueTask<int?> {{names.ReadCharAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
-                    var __ch = __pietTextReader.Read();
-                    return new(__ch < 0 ? (int?)null : __ch);
+                    var {{names.Char}} = {{names.TextReader}}.Read();
+                    return new({{names.Char}} < 0 ? (int?)null : {{names.Char}});
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Sync or GeneratorFeatures.Enumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+                global::System.IO.Pipelines.PipeReader? {{names.PipeReader}} = {{inputExpression}};
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                int? __pietReadNumber()
+                int? {{names.ReadNumber}}()
                 {
-                    if (__pietPipeReader is null) return null;
+                    if ({{names.PipeReader}} is null) return null;
                     while (true)
                     {
-                        var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
-                        var __buffer = __result.Buffer;
-                        if (__result.IsCanceled)
+                        var {{names.Result}} = {{names.PipeReader}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                        var {{names.Buffer}} = {{names.Result}}.Buffer;
+                        if ({{names.Result}}.IsCanceled)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.Start, {{names.Buffer}}.End);
                             return null;
                         }
-                        if (__buffer.IsEmpty)
+                        if ({{names.Buffer}}.IsEmpty)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.End);
-                            if (__result.IsCompleted)
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.End);
+                            if ({{names.Result}}.IsCompleted)
                                 return null;
                             continue;
                         }
 
-                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
-                        if (__newline is null && !__result.IsCompleted)
+                        var {{names.Newline}} = global::System.Buffers.BuffersExtensions.PositionOf({{names.Buffer}}, (byte)'\n');
+                        if ({{names.Newline}} is null && !{{names.Result}}.IsCompleted)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.Start, {{names.Buffer}}.End);
                             continue;
                         }
 
-                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
-                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
-                        __text = __text.Trim();
-                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
+                        var {{names.Line}} = {{names.Newline}} is null ? {{names.Buffer}} : {{names.Buffer}}.Slice(0, {{names.Newline}}.Value);
+                        var {{names.Text}} = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray({{names.Line}}));
+                        {{names.PipeReader}}.AdvanceTo({{names.Newline}} is null ? {{names.Buffer}}.End : {{names.Buffer}}.GetPosition(1, {{names.Newline}}.Value));
+                        {{names.Text}} = {{names.Text}}.Trim();
+                        return int.TryParse({{names.Text}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                     }
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                int? __pietReadChar()
+                int? {{names.ReadChar}}()
                 {
-                    if (__pietPipeReader is null) return null;
-                    var __result = __pietPipeReader.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    if ({{names.PipeReader}} is null) return null;
+                    var {{names.Result}} = {{names.PipeReader}}.ReadAsync({{ctName}}).AsTask().GetAwaiter().GetResult();
+                    var {{names.Buffer}} = {{names.Result}}.Buffer;
+                    if ({{names.Buffer}}.IsEmpty)
                     {
-                        __pietPipeReader.AdvanceTo(__buffer.End);
+                        {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.End);
                         return null;
                     }
 
-                    var __first = __buffer.First.Span[0];
-                    var __pos = __buffer.GetPosition(1);
-                    __pietPipeReader.AdvanceTo(__pos);
-                    return __first;
+                    var {{names.First}} = {{names.Buffer}}.First.Span[0];
+                    var {{names.Position}} = {{names.Buffer}}.GetPosition(1);
+                    {{names.PipeReader}}.AdvanceTo({{names.Position}});
+                    return {{names.First}};
                 }
         """);
                 break;
 
             case { InputKind: MethodInputKind.PipeReader } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.AsyncEnumerable:
                 if (mightUseInputNumber || mightUseInputChar) builder.AppendLine($$"""
-                global::System.IO.Pipelines.PipeReader? __pietPipeReader = {{binding.InputExpression}};
+                global::System.IO.Pipelines.PipeReader? {{names.PipeReader}} = {{inputExpression}};
         """);
                 if (mightUseInputNumber) builder.AppendLine($$"""
-                async global::System.Threading.Tasks.ValueTask<int?> __pietReadNumberAsync(global::System.Threading.CancellationToken __ct)
+                async global::System.Threading.Tasks.ValueTask<int?> {{names.ReadNumberAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
-                    if (__pietPipeReader is null) return null;
+                    if ({{names.PipeReader}} is null) return null;
                     while (true)
                     {
-                        var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
-                        var __buffer = __result.Buffer;
-                        if (__result.IsCanceled)
+                        var {{names.Result}} = await {{names.PipeReader}}.ReadAsync({{names.Ct}}).ConfigureAwait(false);
+                        var {{names.Buffer}} = {{names.Result}}.Buffer;
+                        if ({{names.Result}}.IsCanceled)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.Start, {{names.Buffer}}.End);
                             return null;
                         }
-                        if (__buffer.IsEmpty)
+                        if ({{names.Buffer}}.IsEmpty)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.End);
-                            if (__result.IsCompleted)
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.End);
+                            if ({{names.Result}}.IsCompleted)
                                 return null;
                             continue;
                         }
 
-                        var __newline = global::System.Buffers.BuffersExtensions.PositionOf(__buffer, (byte)'\n');
-                        if (__newline is null && !__result.IsCompleted)
+                        var {{names.Newline}} = global::System.Buffers.BuffersExtensions.PositionOf({{names.Buffer}}, (byte)'\n');
+                        if ({{names.Newline}} is null && !{{names.Result}}.IsCompleted)
                         {
-                            __pietPipeReader.AdvanceTo(__buffer.Start, __buffer.End);
+                            {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.Start, {{names.Buffer}}.End);
                             continue;
                         }
 
-                        var __line = __newline is null ? __buffer : __buffer.Slice(0, __newline.Value);
-                        var __text = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray(__line));
-                        __pietPipeReader.AdvanceTo(__newline is null ? __buffer.End : __buffer.GetPosition(1, __newline.Value));
-                        __text = __text.Trim();
-                        return int.TryParse(__text, out var __n) ? __n : (int?)null;
+                        var {{names.Line}} = {{names.Newline}} is null ? {{names.Buffer}} : {{names.Buffer}}.Slice(0, {{names.Newline}}.Value);
+                        var {{names.Text}} = global::System.Text.Encoding.UTF8.GetString(global::System.Buffers.BuffersExtensions.ToArray({{names.Line}}));
+                        {{names.PipeReader}}.AdvanceTo({{names.Newline}} is null ? {{names.Buffer}}.End : {{names.Buffer}}.GetPosition(1, {{names.Newline}}.Value));
+                        {{names.Text}} = {{names.Text}}.Trim();
+                        return int.TryParse({{names.Text}}, out var {{names.Number}}) ? {{names.Number}} : (int?)null;
                     }
                 }
         """);
                 if (mightUseInputChar) builder.AppendLine($$"""
-                async global::System.Threading.Tasks.ValueTask<int?> __pietReadCharAsync(global::System.Threading.CancellationToken __ct)
+                async global::System.Threading.Tasks.ValueTask<int?> {{names.ReadCharAsync}}(global::System.Threading.CancellationToken {{names.Ct}})
                 {
-                    if (__pietPipeReader is null) return null;
-                    var __result = await __pietPipeReader.ReadAsync(__ct).ConfigureAwait(false);
-                    var __buffer = __result.Buffer;
-                    if (__buffer.IsEmpty)
+                    if ({{names.PipeReader}} is null) return null;
+                    var {{names.Result}} = await {{names.PipeReader}}.ReadAsync({{names.Ct}}).ConfigureAwait(false);
+                    var {{names.Buffer}} = {{names.Result}}.Buffer;
+                    if ({{names.Buffer}}.IsEmpty)
                     {
-                        __pietPipeReader.AdvanceTo(__buffer.End);
+                        {{names.PipeReader}}.AdvanceTo({{names.Buffer}}.End);
                         return null;
                     }
 
-                    var __first = __buffer.First.Span[0];
-                    var __pos = __buffer.GetPosition(1);
-                    __pietPipeReader.AdvanceTo(__pos);
-                    return __first;
+                    var {{names.First}} = {{names.Buffer}}.First.Span[0];
+                    var {{names.Position}} = {{names.Buffer}}.GetPosition(1);
+                    {{names.PipeReader}}.AdvanceTo({{names.Position}});
+                    return {{names.First}};
                 }
         """);
                 break;
@@ -1087,23 +1238,23 @@ public partial class MethodGenerator : IIncrementalGenerator
             switch (binding)
             {
                 case { OutputKind: MethodOutputKind.ReturnString } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
-                    builder.AppendLine("""
-                    var __pietBytes = new global::System.Collections.Generic.List<byte>();
+                    builder.AppendLine($$"""
+                    var {{names.Bytes}} = new global::System.Collections.Generic.List<byte>();
             """);
                     break;
                 case { OutputKind: MethodOutputKind.TextWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    global::System.IO.TextWriter __pietTextWriter = ({{binding.OutputExpression}} ?? global::System.IO.TextWriter.Null);
-                    void __pietWriteByte(byte b) => __pietTextWriter.Write((char)b);
+                    global::System.IO.TextWriter {{names.TextWriter}} = ({{outputExpression}} ?? global::System.IO.TextWriter.Null);
+                    void {{names.WriteByte}}(byte {{names.WriteByteParameter}}) => {{names.TextWriter}}.Write((char){{names.WriteByteParameter}});
             """);
                     break;
                 case { OutputKind: MethodOutputKind.PipeWriter } when baseFeatures is GeneratorFeatures.Async or GeneratorFeatures.Sync:
                     builder.AppendLine($$"""
-                    global::System.IO.Pipelines.PipeWriter? __pietPipeWriter = {{binding.OutputExpression}};
-                    void __pietWriteByte(byte b)
+                    global::System.IO.Pipelines.PipeWriter? {{names.PipeWriter}} = {{outputExpression}};
+                    void {{names.WriteByte}}(byte {{names.WriteByteParameter}})
                     {
-                        if (__pietPipeWriter is { } __pietWriter)
-                            global::System.Buffers.BuffersExtensions.Write(__pietWriter, stackalloc byte[] { b });
+                        if ({{names.PipeWriter}} is { } {{names.Writer}})
+                            global::System.Buffers.BuffersExtensions.Write({{names.Writer}}, stackalloc byte[] { {{names.WriteByteParameter}} });
                     }
             """);
                     break;
@@ -1305,7 +1456,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             case MethodReturnKind.IEnumerableByte:
                 {
                     builder.AppendLine($$"""
-                foreach (var __pietByte in {{runtimeClass}}.ExecuteEnumerable(
+                foreach (var {{names.Byte}} in {{runtimeClass}}.ExecuteEnumerable(
                     {{codelArrayExpression}},
                     {{widthExpression}},
                     {{heightExpression}},
@@ -1322,7 +1473,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             case MethodReturnKind.IAsyncEnumerableByte:
                 {
                     builder.AppendLine($$"""
-                await foreach (var __pietByte in {{runtimeClass}}.ExecuteAsyncEnumerable(
+                await foreach (var {{names.Byte}} in {{runtimeClass}}.ExecuteAsyncEnumerable(
                     {{codelArrayExpression}},
                     {{widthExpression}},
                     {{heightExpression}},
@@ -1370,16 +1521,132 @@ public partial class MethodGenerator : IIncrementalGenerator
         return Uri.UnescapeDataString(baseUri.MakeRelativeUri(fullUri).ToString());
     }
 
-    // The partial declaration of the containing type, e.g.
-    // "readonly ref partial struct". Accessibility, abstract, static,
-    // and sealed are deliberately not copied: a partial declaration
-    // that omits them merges with the user's declaration, which
-    // carries the real modifiers. readonly, ref, and record are
-    // copied because they are part of the type kind and must agree
-    // across partial parts, or the generated part does not merge
-    // (matching the Brainfuck generator's
-    // Utils.ToTypeDeclarationBeforeOpeningBrace).
-    static string GetPartialTypeDeclaration(INamedTypeSymbol containingType)
+    // The namespace declaration name with verbatim escaping per
+    // segment (namespace Demo.@class), or null for the global
+    // namespace. ToDisplayString would drop the @ and emit a bare
+    // keyword.
+    static string? FormatNamespace(INamespaceSymbol containingNamespace)
+    {
+        if (containingNamespace.IsGlobalNamespace)
+        {
+            return null;
+        }
+        var segments = new List<string>();
+        for (var current = containingNamespace; !current.IsGlobalNamespace; current = current.ContainingNamespace)
+        {
+            segments.Add(EscapeIdentifier(current.Name));
+        }
+        segments.Reverse();
+        return string.Join(".", segments);
+    }
+
+    // The containing types from the outermost to the innermost.
+    static List<INamedTypeSymbol> GetContainingTypeChain(INamedTypeSymbol containingType)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? current = containingType; current is not null; current = current.ContainingType)
+        {
+            chain.Add(current);
+        }
+        chain.Reverse();
+        return chain;
+    }
+
+    // The first containing type the generated partial declaration
+    // cannot merge with, or null when the whole chain can merge: a
+    // type with no partial declaration (the generated part would
+    // conflict with it, CS0260) or a file-local type (the
+    // generated part lives in a different file and declares a
+    // different type, CS8795/CS0759). Neither shape can be
+    // generated at all, so Emit reports PT0018 and emits nothing
+    // for the method instead of broken code with no Piet
+    // diagnostic.
+    static INamedTypeSymbol? FindUnsupportedContainingType(INamedTypeSymbol containingType)
+    {
+        foreach (var type in GetContainingTypeChain(containingType))
+        {
+            var declarations = type.DeclaringSyntaxReferences
+                .Select(static reference => reference.GetSyntax())
+                .OfType<TypeDeclarationSyntax>()
+                .ToList();
+            var isPartial = declarations.Any(static declaration =>
+                declaration.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.PartialKeyword)));
+            var isFileLocal = declarations.Any(static declaration =>
+                declaration.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.FileKeyword)));
+            if (!isPartial || isFileLocal)
+            {
+                return type;
+            }
+        }
+        return null;
+    }
+
+    // Writes the namespace and every containing type declaration,
+    // one per line indented by nesting depth, e.g.
+    // "namespace Demo { partial class Outer<T> { partial class
+    // Inner {", and returns the indent for the method declaration
+    // inside the innermost type. Every containing type must be
+    // repeated in full: omitting an outer type or a type parameter
+    // list declares a different type, and the generated method
+    // then implements nothing (CS8795/CS0759) with no Piet
+    // diagnostic. includeUnsafeContainingTypes is for the error
+    // stub only (see FormatPartialTypeDeclaration).
+    static string AppendContainingTypeOpening(
+        StringBuilder builder, string? ns, INamedTypeSymbol containingType,
+        bool includeUnsafeContainingTypes = false)
+    {
+        if (ns is not null)
+        {
+            builder.Append("namespace ").Append(ns).AppendLine(" {");
+            builder.AppendLine();
+        }
+        var chain = GetContainingTypeChain(containingType);
+        for (var depth = 0; depth < chain.Count; depth++)
+        {
+            var indent = new string(' ', depth * 4);
+            builder.Append(indent).AppendLine(FormatPartialTypeDeclaration(chain[depth], includeUnsafeContainingTypes));
+            builder.Append(indent).AppendLine("{");
+        }
+        return new string(' ', chain.Count * 4);
+    }
+
+    // The closing braces matching AppendContainingTypeOpening.
+    static void AppendContainingTypeClosing(
+        StringBuilder builder, string? ns, INamedTypeSymbol containingType)
+    {
+        var chain = GetContainingTypeChain(containingType);
+        for (var depth = chain.Count - 1; depth >= 0; depth--)
+        {
+            builder.Append(new string(' ', depth * 4)).AppendLine("}");
+        }
+        if (ns is not null)
+        {
+            builder.AppendLine("}");
+        }
+    }
+
+    // The partial declaration of one containing type, e.g.
+    // "readonly ref partial struct Sample<T>". Accessibility,
+    // abstract, static, and sealed are deliberately not copied: a
+    // partial declaration that omits them merges with the user's
+    // declaration, which carries the real modifiers. readonly,
+    // ref, and record are copied because they are part of the type
+    // kind and must agree across partial parts, or the generated
+    // part does not merge (matching the Brainfuck generator's
+    // Utils.ToTypeDeclarationBeforeOpeningBrace). The type
+    // parameter list is copied, with variance (which must agree
+    // across partial parts of an interface, CS1067) and verbatim
+    // escaping for keyword names, but constraints are not: unlike
+    // a partial method, a partial type carries its constraints on
+    // one part only. Arity, not IsGenericType, decides the list: a
+    // non-generic type nested in a generic type declares no type
+    // parameters of its own. unsafe is copied only when the caller
+    // asks for it (the error stub): without it a stub signature
+    // naming a pointer type fails with CS0214, but with it a
+    // success-path body containing await/yield would fail with
+    // CS4004/CS1629, and supported signatures never name pointer
+    // types.
+    static string FormatPartialTypeDeclaration(INamedTypeSymbol containingType, bool includeUnsafe = false)
     {
         var typeKeyword = containingType.TypeKind switch
         {
@@ -1389,9 +1656,26 @@ public partial class MethodGenerator : IIncrementalGenerator
             TypeKind.Class when containingType.IsRecord => "record",
             _ => "class",
         };
-        var modifiers = (containingType.IsReadOnly ? "readonly " : string.Empty)
+        var modifiers = string.Empty;
+        if (includeUnsafe && containingType.DeclaringSyntaxReferences.Any(static reference =>
+                reference.GetSyntax() is TypeDeclarationSyntax declaration
+                && declaration.Modifiers.Any(
+                    static modifier => modifier.IsKind(SyntaxKind.UnsafeKeyword))))
+        {
+            modifiers += "unsafe ";
+        }
+        modifiers += (containingType.IsReadOnly ? "readonly " : string.Empty)
             + (containingType.IsRefLikeType ? "ref " : string.Empty);
-        return $"{modifiers}partial {typeKeyword}";
+        var typeParameters = containingType.Arity == 0
+            ? string.Empty
+            : $"<{string.Join(", ", containingType.TypeParameters.Select(static typeParameter =>
+                (typeParameter.Variance switch
+                {
+                    VarianceKind.Out => "out ",
+                    VarianceKind.In => "in ",
+                    _ => string.Empty,
+                }) + EscapeIdentifier(typeParameter.Name)))}>";
+        return $"{modifiers}partial {typeKeyword} {EscapeIdentifier(containingType.Name)}{typeParameters}";
     }
 
     static string GetAccessibility(Accessibility accessibility) => accessibility switch
@@ -1478,10 +1762,12 @@ public partial class MethodGenerator : IIncrementalGenerator
             return binding.InputExpression;
         }
 
-        var inputParameter = methodSymbol.Parameters.FirstOrDefault(p => string.Equals(p.Name, binding.InputExpression, StringComparison.Ordinal));
+        var escapedInputExpression = EscapeIdentifier(binding.InputExpression);
+        var inputParameter = methodSymbol.Parameters.FirstOrDefault(
+            p => BinderNameMatches(p.Name, binding.InputExpression));
         return inputParameter is not null && ShouldFallbackForStringInput(inputParameter, types)
-            ? binding.InputExpression + " ?? string.Empty"
-            : binding.InputExpression;
+            ? escapedInputExpression + " ?? string.Empty"
+            : escapedInputExpression;
     }
 
     static bool IsNullableOrObliviousStringParameter(IParameterSymbol parameter, KnownTypes types)
@@ -1497,6 +1783,7 @@ public partial class MethodGenerator : IIncrementalGenerator
             RefKind.In => "in ",
             RefKind.Out => "out ",
             RefKind.Ref => "ref ",
+            RefKind.RefReadOnlyParameter => "ref readonly ",
             _ => string.Empty,
         };
 
@@ -1505,8 +1792,166 @@ public partial class MethodGenerator : IIncrementalGenerator
             .WithMiscellaneousOptions(
                 SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
                 | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
-        return $"{paramsPrefix}{modifier}{typeName} {parameter.Name}";
+        return $"{paramsPrefix}{modifier}{typeName} {EscapeIdentifier(parameter.Name)}";
     }
+
+    // The type parameter list of a generic method, e.g. "<T, U>".
+    // Both the generated implementation and the error stub are the
+    // implementing declaration of the user's partial method, so
+    // they must repeat the type parameters (and, below, their
+    // constraints) or the declaration does not match the defining
+    // one at all (CS0759/CS8795, or CS0761 when only the
+    // constraints are missing). Keyword-named parameters keep
+    // their verbatim escaping (@class), as in the containing
+    // type's type parameter list.
+    static string FormatTypeParameterList(IMethodSymbol methodSymbol)
+        => methodSymbol.TypeParameters.IsEmpty
+            ? string.Empty
+            : $"<{string.Join(", ", methodSymbol.TypeParameters.Select(static typeParameter => EscapeIdentifier(typeParameter.Name)))}>";
+
+    // The constraint clauses of a generic method, e.g.
+    // " where T : class, new() where U : struct", with a leading
+    // space, or empty when no type parameter carries a constraint.
+    static string FormatConstraintClauses(IMethodSymbol methodSymbol)
+    {
+        var joined = string.Join(" ", methodSymbol.TypeParameters
+            .Select(FormatConstraintClause)
+            .Where(static clause => clause.Length > 0));
+        return joined.Length == 0 ? string.Empty : " " + joined;
+    }
+
+    // One type parameter's constraint clause, reconstructed from the
+    // symbol in canonical order: the primary constraint (class /
+    // struct / unmanaged / notnull; unmanaged also sets the value
+    // type flag, so it is checked first), then the constraint types
+    // fully qualified with their nullable annotations (class? and
+    // Base? must keep the annotation or the implementing
+    // declaration warns CS8667), then new(), and allows ref struct
+    // last, as the language requires (CS9242).
+    static string FormatConstraintClause(ITypeParameterSymbol typeParameter)
+    {
+        var constraints = new List<string>();
+        if (typeParameter.HasReferenceTypeConstraint)
+        {
+            constraints.Add(typeParameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated
+                ? "class?"
+                : "class");
+        }
+        else if (typeParameter.HasUnmanagedTypeConstraint)
+        {
+            constraints.Add("unmanaged");
+        }
+        else if (typeParameter.HasValueTypeConstraint)
+        {
+            constraints.Add("struct");
+        }
+        else if (typeParameter.HasNotNullConstraint)
+        {
+            constraints.Add("notnull");
+        }
+        constraints.AddRange(typeParameter.ConstraintTypes.Select(static constraintType =>
+            constraintType is ITypeParameterSymbol constraintTypeParameter
+                // A type parameter constraint is named the same way
+                // as in the type parameter list. A name like
+                // notnull is not a SyntaxFacts keyword, so it stays
+                // bare on the right of the colon and resolves to
+                // the in-scope type parameter, exactly as in the
+                // defining declaration; unmanaged is a contextual
+                // keyword and keeps its @.
+                ? EscapeIdentifier(constraintTypeParameter.Name)
+                    + (constraintType.NullableAnnotation == NullableAnnotation.Annotated ? "?" : string.Empty)
+                : constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                    .WithMiscellaneousOptions(
+                        SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
+                        | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier))));
+        if (typeParameter.HasConstructorConstraint)
+        {
+            constraints.Add("new()");
+        }
+        if (typeParameter.AllowsRefLikeType)
+        {
+            constraints.Add("allows ref struct");
+        }
+        return constraints.Count == 0
+            ? string.Empty
+            : $"where {EscapeIdentifier(typeParameter.Name)} : {string.Join(", ", constraints)}";
+    }
+
+    // The modifiers of the generated implementing declaration, e.g.
+    // "public static partial". Accessibility, static, unsafe, and
+    // readonly must match the defining declaration exactly
+    // (CS8799/CS0764/CS8663), so accessibility is omitted when the
+    // defining declaration omits it (the symbol alone cannot tell
+    // an omitted modifier from an explicit private), and unsafe /
+    // readonly are read from the defining syntax. async belongs
+    // only to the implementing declaration of an async method.
+    static string FormatDeclarationModifiers(
+        IMethodSymbol methodSymbol, MethodDeclarationSyntax methodSyntax, bool isAsync)
+    {
+        var modifiers = new List<string>();
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.Kind() is
+                SyntaxKind.PublicKeyword or SyntaxKind.ProtectedKeyword
+                or SyntaxKind.InternalKeyword or SyntaxKind.PrivateKeyword))
+        {
+            modifiers.Add(GetAccessibility(methodSymbol.DeclaredAccessibility));
+        }
+        if (methodSymbol.IsStatic)
+        {
+            modifiers.Add("static");
+        }
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.UnsafeKeyword)))
+        {
+            modifiers.Add("unsafe");
+        }
+        if (methodSyntax.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.ReadOnlyKeyword)))
+        {
+            modifiers.Add("readonly");
+        }
+        if (isAsync)
+        {
+            modifiers.Add("async");
+        }
+        modifiers.Add("partial");
+        return string.Join(" ", modifiers);
+    }
+
+    // The return type of the generated implementing declaration,
+    // including a ref / ref readonly prefix (CS8818 when it differs
+    // from the defining declaration) and nullable annotations (a
+    // dropped ? on a string? / T? return warns CS8826 under the
+    // generated file's #nullable enable).
+    static string FormatReturnType(IMethodSymbol methodSymbol)
+    {
+        var refModifier = methodSymbol.RefKind switch
+        {
+            RefKind.Ref => "ref ",
+            RefKind.RefReadOnly => "ref readonly ",
+            _ => string.Empty,
+        };
+        return refModifier + methodSymbol.ReturnType.ToDisplayString(
+            SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
+                SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions
+                | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+    }
+
+    // A method or parameter name with verbatim escaping when it is
+    // a keyword (@class) or a contextual keyword (@record); the
+    // symbol name alone would emit the bare keyword and break the
+    // generated declaration's syntax.
+    static string EscapeIdentifier(string name)
+        => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None
+            || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None
+            ? "@" + name
+            : name;
+
+    // The binder may hand back a raw name (using) or an escaped one
+    // (@using); matching it against a symbol name (always raw) must
+    // accept both, whatever set of names the binder escapes.
+    static string UnescapeIdentifier(string name)
+        => name.StartsWith("@", StringComparison.Ordinal) ? name.Substring(1) : name;
+
+    static bool BinderNameMatches(string parameterName, string binderName)
+        => string.Equals(parameterName, UnescapeIdentifier(binderName), StringComparison.Ordinal);
 
     // Default means the latest supported version; Latest, Preview and
     // LatestMajor all sort above every numbered version.
@@ -1942,8 +2387,8 @@ public partial class MethodGenerator : IIncrementalGenerator
 
     static (EmittedMethod, GeneratorFeatures) EmitErrorMethod(
         IMethodSymbol methodSymbol,
+        string declarationModifiers,
         string? ns,
-        string partialTypeDeclaration,
         AdditionalImageFile? additionalImageFile,
         string? projectDirectory,
         int? codelSize,
@@ -1952,41 +2397,29 @@ public partial class MethodGenerator : IIncrementalGenerator
         string message)
     {
         var sb = new StringBuilder();
+        var indent = AppendContainingTypeOpening(
+            sb, ns, methodSymbol.ContainingType, includeUnsafeContainingTypes: true);
 
-        if (ns is not null)
-        {
-            sb.Append("namespace ").Append(ns).AppendLine(" {");
-            sb.AppendLine();
-        }
-
-        sb.Append(partialTypeDeclaration).Append(' ')
-          .Append(methodSymbol.ContainingType.Name).AppendLine();
-        sb.AppendLine("{");
-
-        var accessibility = GetAccessibility(methodSymbol.DeclaredAccessibility);
-        var returnType = methodSymbol.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var parameters = string.Join(", ", methodSymbol.Parameters.Select(FormatParameter));
 
         if (additionalImageFile is not null || codelSize is not null || program is not null)
         {
             // 使用データを表す属性
-            sb.Append("    ");
+            sb.Append(indent);
             AddGeneratedPietInfo(additionalImageFile, codelSize, program, projectDirectory, sb);
         }
         if (!HasGeneratedCodeAttribute(methodSymbol))
         {
-            sb.Append("    ").AppendLine(GeneratedCodeAttributeSource);
+            sb.Append(indent).AppendLine(GeneratedCodeAttributeSource);
         }
-        sb.Append("    ").Append(accessibility).Append(" partial ").Append(returnType)
-          .Append(' ').Append(methodSymbol.Name).Append('(').Append(parameters).AppendLine(")");
-        sb.AppendLine("    {");
-        sb.AppendLine($"        throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
-        sb.AppendLine("    }");
+        sb.Append(indent).Append(declarationModifiers).Append(' ').Append(FormatReturnType(methodSymbol))
+          .Append(' ').Append(EscapeIdentifier(methodSymbol.Name)).Append(FormatTypeParameterList(methodSymbol))
+          .Append('(').Append(parameters).Append(')').Append(FormatConstraintClauses(methodSymbol)).AppendLine();
+        sb.Append(indent).AppendLine("{");
+        sb.Append(indent).AppendLine($"    throw new global::System.NotImplementedException(\"{errorId}: {message}\");");
+        sb.Append(indent).AppendLine("}");
 
-        sb.AppendLine("}");
-
-        if (ns is not null)
-            sb.AppendLine("}");
+        AppendContainingTypeClosing(sb, ns, methodSymbol.ContainingType);
 
         return (new EmittedMethod(sb.ToString()), GeneratorFeatures.None);
     }
@@ -1996,7 +2429,9 @@ public partial class MethodGenerator : IIncrementalGenerator
         var path_ = string.IsNullOrEmpty(projectDirectory) ? additionalImageFile.Value.Path : MakeRelativePath(projectDirectory!, additionalImageFile.Value.Path);
         var path = SyntaxFactory.LiteralExpression(SyntaxKind.StringLiteralExpression, SyntaxFactory.Literal(path_));
         // 使用データを表す属性
-        code.Append('[').Append(NameSpaceName).Append('.').Append("GeneratedPietInfo").Append('(')
+        // Fully qualified: a user type named Esolang in an
+        // enclosing namespace would otherwise shadow the attribute.
+        code.Append("[global::").Append(NameSpaceName).Append('.').Append("GeneratedPietInfo").Append('(')
             .Append("path: ").Append(path).Append(", ")
             .Append("height: ").Append(program?.Height ?? 0).Append(", ")
             .Append("width: ").Append(program?.Width ?? 0).Append(", ")

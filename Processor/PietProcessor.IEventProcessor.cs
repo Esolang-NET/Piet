@@ -49,16 +49,23 @@ public sealed partial class PietProcessor : IEventProcessor
         var cy = context.SeedY;
         var stack = context.SeedStack ?? [];
 
+        // One flood-fill scratch for the whole run: each step's
+        // block count / edge selection reuses it and allocates
+        // nothing. Created on the first step, so a run cancelled
+        // before it starts allocates nothing for it.
+        FloodFillScratch? floodFill = null;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             var blockColor = (byte)program[cx, cy];
-            var blockCells = FloodFill(program.Codels, width, height, cx, cy);
+            floodFill ??= new FloodFillScratch(width, height);
+            var blockSize = floodFill.FloodFill(program.Codels, width, height, cx, cy);
             var moved = false;
             PietStepInfo? stepInfo = null;
 
             for (var attempt = 0; attempt < 8; attempt++)
             {
-                var (x, y) = FindEdge(blockCells, dp, cc);
+                var (x, y) = floodFill.Edge(dp, cc);
                 var nx = x + DpDx(dp);
                 var ny = y + DpDy(dp);
 
@@ -81,7 +88,7 @@ public sealed partial class PietProcessor : IEventProcessor
                         // step enters the color the slide landed on.
                         stepInfo = new PietStepInfo(
                             null, (PietColor)blockColor, program[wx, wy],
-                            blockCells.Count, cx, cy, wx, wy);
+                            blockSize, cx, cy, wx, wy);
                         cx = wx;
                         cy = wy;
                         moved = true;
@@ -147,13 +154,13 @@ public sealed partial class PietProcessor : IEventProcessor
                     }
                     else
                     {
-                        ExecuteCommand(hDiff, lDiff, blockCells.Count, stack, ref dp, ref cc);
+                        ExecuteCommand(hDiff, lDiff, blockSize, stack, ref dp, ref cc);
                     }
                 }
 
                 stepInfo = new PietStepInfo(
                     commandName, (PietColor)blockColor, (PietColor)nextColor,
-                    blockCells.Count, cx, cy, nx, ny);
+                    blockSize, cx, cy, nx, ny);
                 cx = nx;
                 cy = ny;
                 moved = true;

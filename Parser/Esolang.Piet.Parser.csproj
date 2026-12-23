@@ -13,6 +13,14 @@
     <StripSymbols>false</StripSymbols>
   </PropertyGroup>
 
+  <!-- ReadOnlySpan<byte> is part of the public API; on
+       netstandard2.0 it comes from System.Memory. Reference it
+       explicitly instead of relying on SkiaSharp's transitive
+       dependency supplying the type. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />

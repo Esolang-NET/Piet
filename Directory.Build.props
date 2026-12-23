@@ -4,8 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>15</LangVersion>
     <AssemblyVersion>4.0.0.0</AssemblyVersion>
-    <FileVersion>4.0.1.0</FileVersion>
-    <VersionPrefix>4.0.1</VersionPrefix>
+    <FileVersion>4.2.0.0</FileVersion>
+    <VersionPrefix>4.2.0</VersionPrefix>
     <PackageProjectUrl>https://github.com/Esolang-NET/Piet/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Esolang-NET/Piet.git</RepositoryUrl>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

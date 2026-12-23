@@ -208,22 +208,28 @@ public sealed partial class PietProcessor
             dp = (dp + 1) & 3;
     }
 
+    // Slides through white codels in the direction pointer's
+    // direction until a non-white codel is reached. The slide is a
+    // straight line, so it can never revisit a codel and needs no
+    // visited set; a direction pointer outside 0-3 does not move at
+    // all, which the historical visited set reported as a failed
+    // slide from a white codel (and as already arrived from a
+    // non-white one), and that behavior is kept explicitly.
     static bool SlideWhite(IReadOnlyList<PietColor> codels, int width, int height,
         ref int x, ref int y, int dp)
     {
-        var visited = new HashSet<int>();
+        var dx = DpDx(dp);
+        var dy = DpDy(dp);
+        if (dx == 0 && dy == 0)
+            return (byte)codels[y * width + x] != (byte)PietColor.White;
 
         while (true)
         {
-            var idx = y * width + x;
-            if (!visited.Add(idx))
-                return false;
-
-            if ((byte)codels[idx] != (byte)PietColor.White)
+            if ((byte)codels[y * width + x] != (byte)PietColor.White)
                 return true;
 
-            var nx = x + DpDx(dp);
-            var ny = y + DpDy(dp);
+            var nx = x + dx;
+            var ny = y + dy;
             if (nx < 0 || nx >= width || ny < 0 || ny >= height
                 || (byte)codels[ny * width + nx] == (byte)PietColor.Black)
                 return false;
@@ -250,86 +256,6 @@ public sealed partial class PietProcessor
             stack.RemoveAt(stack.Count - 1);
             stack.Insert(stack.Count - depth + 1, top);
         }
-    }
-
-    internal static List<(int x, int y)> FloodFill(IReadOnlyList<PietColor> codels,
-        int width, int height, int x, int y)
-    {
-        var color = codels[y * width + x];
-        var visited = new bool[width * height];
-        var result = new List<(int x, int y)>();
-        var queue = new Queue<(int x, int y)>();
-
-        visited[y * width + x] = true;
-        queue.Enqueue((x, y));
-
-        while (queue.Count > 0)
-        {
-            var cell = queue.Dequeue();
-            result.Add(cell);
-
-            var cx = cell.x;
-            var cy = cell.y;
-            var nx = cx + 1;
-            var ny = cy;
-            EnqueueIfMatch(codels, width, height, color, nx, ny, visited, queue);
-
-            nx = cx - 1;
-            ny = cy;
-            EnqueueIfMatch(codels, width, height, color, nx, ny, visited, queue);
-
-            nx = cx;
-            ny = cy + 1;
-            EnqueueIfMatch(codels, width, height, color, nx, ny, visited, queue);
-
-            nx = cx;
-            ny = cy - 1;
-            EnqueueIfMatch(codels, width, height, color, nx, ny, visited, queue);
-        }
-
-        return result;
-    }
-
-    static void EnqueueIfMatch(IReadOnlyList<PietColor> codels, int width, int height,
-        PietColor color, int nx, int ny, bool[] visited, Queue<(int x, int y)> queue)
-    {
-        if (nx < 0 || nx >= width || ny < 0 || ny >= height)
-            return;
-
-        var idx = ny * width + nx;
-        if (visited[idx] || codels[idx] != color)
-            return;
-
-        visited[idx] = true;
-        queue.Enqueue((nx, ny));
-    }
-
-    internal static (int x, int y) FindEdge(List<(int x, int y)> block, int dp, int cc)
-    {
-        var bestX = block[0].x;
-        var bestY = block[0].y;
-
-        for (var i = 1; i < block.Count; i++)
-        {
-            var bx = block[i].x;
-            var by = block[i].y;
-            var better = dp switch
-            {
-                0 => bx > bestX || bx == bestX && (cc == 0 ? by < bestY : by > bestY),
-                1 => by > bestY || by == bestY && (cc == 0 ? bx > bestX : bx < bestX),
-                2 => bx < bestX || bx == bestX && (cc == 0 ? by > bestY : by < bestY),
-                3 => by < bestY || by == bestY && (cc == 0 ? bx < bestX : bx > bestX),
-                _ => throw new InvalidOperationException("Unexpected DP value"),
-            };
-
-            if (better)
-            {
-                bestX = bx;
-                bestY = by;
-            }
-        }
-
-        return (bestX, bestY);
     }
 
     internal static int DpDx(int dp) => dp switch { 0 => 1, 2 => -1, _ => 0 };

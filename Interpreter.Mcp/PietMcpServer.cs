@@ -23,6 +23,7 @@ namespace Esolang.Piet.Interpreter.Mcp;
 [JsonSerializable(typeof(PietStepPosition))]
 [JsonSerializable(typeof(PietStepLastStep))]
 [JsonSerializable(typeof(PietStepWaitingForInput))]
+[JsonSerializable(typeof(PietStateResult))]
 [JsonSerializable(typeof(PietParseResult))]
 [JsonSerializable(typeof(PietParseColorEntry))]
 [JsonSerializable(typeof(PietParseColorEntry[]))]
@@ -309,6 +310,79 @@ public static class PietMcpTools
             CancellationToken.None).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Decodes a state token and returns its contents as JSON,
+    /// without executing anything. The result's <c>state</c> field is
+    /// the compact short-key envelope the <c>dotnet-piet state</c>
+    /// command writes: the embedded source or its hash, the format,
+    /// the program dimensions, cumulative steps and input count,
+    /// whether the input was declared complete, and the full
+    /// interpreter state (position, direction pointer, codel
+    /// chooser, and stack, including Piet++ parent stacks). The form
+    /// is read-only: it describes a token and cannot be turned back
+    /// into one.
+    /// </summary>
+    /// <param name="state">State token from a previous <c>piet_run</c> or <c>piet_step</c> result to inspect.</param>
+    /// <param name="timeoutMs">Inspection timeout in milliseconds, including state token decoding (default 5000, capped at 30000).</param>
+    /// <param name="cancellationToken">Cancellation token supplied by the MCP host.</param>
+    /// <returns>The structured inspection result.</returns>
+    [McpServerTool(
+        Name = "piet_state",
+        Title = "Inspect Piet State Token",
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true,
+        OutputSchemaType = typeof(PietStateResult))]
+    [Description("Decode a state token (a previous piet_run or piet_step result's stateToken) and return its full contents as JSON in the result's state field, without executing anything: use it to see what a token carries before resuming it, or to record a stop point. " +
+        "The state object is a compact short-key envelope shared with the other Esolang-NET languages (the dotnet-piet state command writes the same object): " +
+        "v is the format version (1), lg the language tag (2 = Piet), sr the embedded ascii-piet/ascii-piet++ source text or sh the source hash as lowercase hex for a hash-only token, " +
+        "sy is \"ascii-piet++\" for the Piet++ language and absent for standard Piet (the \"ascii-piet\" default, the same spelling as the format argument of piet_run/piet_step; Piet has no custom-alphabet option, so the envelope's cu key never appears), " +
+        "wd/ht the program dimensions in codels, st the cumulative completed steps, ic the cumulative input characters consumed, cl whether the input was declared complete, and x the Piet-specific state. " +
+        "Null, false, and zero values are omitted throughout, so an absent key reads as its default. " +
+        "Inside x: p is the position [x, y] (absent [0, 0]), dp the direction pointer 0-3 (absent 0 = right), cc the codel chooser 0-1 (absent 0 = left), " +
+        "and the stack in full (not truncated as in piet_step): s is the standard Piet stack as an integer array, bottom element first, absent when empty; " +
+        "Piet++ instead uses the graph form mirroring the token payload: n is the stack-node table in first-reach order from the parent stacks (outermost first) and then the current stack, each node its elements bottom first with integers as numbers and nested stacks as one-element arrays [id] referencing that node's index in n (so a shared stack keeps one id and sharing is preserved exactly), c the current stack's node id (absent 0), and pa the parent stacks' node ids outermost first (absent when none); n/c/pa are all absent for a single empty current stack with no parents. " +
+        "Steps appear only as the envelope's st, never repeated inside x. " +
+        "The form is read-only: it describes the token and cannot be edited back into one; resume with piet_run/piet_step passing the original token as state. " +
+        "A malformed, wrong-language, wrong-version, or over-limit token is invalid_request with the decoder's message; inspection is bounded by timeoutMs. " +
+        "Check the status field of the result for the outcome (completed, invalid_request, timeout).")]
+    public static async Task<PietStateResult> StateAsync(
+        [Description("State token from a previous piet_run or piet_step result's stateToken field (at most 1000000 characters) to decode and inspect. Required.")] string? state = null,
+        [Description("Inspection timeout in milliseconds, including state token decoding. Default 5000, capped at 30000.")] int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (state is null)
+            return PietStateTokenJson.Invalid("state is required.");
+        if (state.Length > MaxStateTokenLength)
+            return PietStateTokenJson.Invalid(
+                $"state exceeds the maximum length of {MaxStateTokenLength} characters.");
+        if (timeoutMs is <= 0)
+            return PietStateTokenJson.Invalid(
+                "timeoutMs must be positive when specified.");
+
+        var effectiveTimeoutMs = Math.Min(
+            timeoutMs ?? DefaultTimeoutMs, TimeoutMsCap);
+
+        // As in RunAsync, keep the transport responsive to
+        // cancellation while a long token decodes.
+        return await Task.Run(
+            () => PietStateTokenJson.ConvertTokenTimed(
+                state, effectiveTimeoutMs, cancellationToken),
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    // Test entry point with a pre-cancelled timeout token instead
+    // of racing a short budget, mirroring the step/run cores.
+    internal static PietStateResult StateCore(
+        string state,
+        int timeoutMs,
+        CancellationToken cancellationToken,
+        CancellationToken? timeoutTokenOverride = null)
+        => PietStateTokenJson.ConvertTokenTimed(
+            state, timeoutMs, cancellationToken, timeoutTokenOverride);
+
     // Normalizes the format argument: null when omitted (or empty),
     // otherwise whether it selects Piet++. False when the value is
     // neither known format name.
@@ -466,6 +540,9 @@ public static class PietMcpServer
                 "once that declaration is stored (the supplied input was fully consumed), " +
                 "appending more input to that token is rejected. " +
                 "State tokens are shared with the dotnet-piet CLI: a token issued here can be resumed with dotnet-piet step --state or dotnet-piet --state, and a token the CLI issues (from an image, as converted text plus dimensions) can be resumed here. " +
+                "Use piet_state to decode a state token and inspect its full contents as JSON " +
+                "(source or hash, format, dimensions, cumulative steps/input, inputClosed, position, dp/cc, and the full stack including Piet++ parent stacks) " +
+                "without executing anything; the form is read-only and cannot be turned back into a token. " +
                 "Use piet_parse to convert between a Piet image and ascii-piet/ascii-piet++ text: " +
                 "pass imageBase64 to get text suitable as piet_run/piet_step source, or source text to render a PNG image " +
                 "(returned as an image content block and imageBase64). Its result always carries colorTable, the full " +
@@ -479,6 +556,9 @@ public static class PietMcpServer
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
                 McpServerTool.Create(
                     (Func<string?, string?, string?, long?, bool?, int?, int?, string?, long?, bool?, CancellationToken, Task<PietStepResult>>)PietMcpTools.StepAsync,
+                    new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
+                McpServerTool.Create(
+                    (Func<string?, int?, CancellationToken, Task<PietStateResult>>)PietMcpTools.StateAsync,
                     new McpServerToolCreateOptions { SerializerOptions = serializerOptions }),
                 McpServerTool.Create(
                     (Func<string?, string?, string?, int?, int?, CancellationToken, Task<CallToolResult>>)PietParseMcpTools.ParseAsync,

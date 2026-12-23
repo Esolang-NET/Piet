@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_0
 using System.Text;
+#endif
 
 namespace Esolang.Piet.Parser;
 
@@ -43,6 +45,17 @@ public static class AsciiPietPlusPlusParser
     /// </summary>
     public static bool LooksLikeAsciiPietPlusPlus(byte[] bytes, CancellationToken cancellationToken = default)
     {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return LooksLikeAsciiPietPlusPlus(bytes.AsSpan(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Determines whether the given bytes look like an ascii-piet++ file
+    /// (all bytes are in the allowed character set). The bytes are
+    /// scanned in place, without copying.
+    /// </summary>
+    public static bool LooksLikeAsciiPietPlusPlus(ReadOnlySpan<byte> bytes, CancellationToken cancellationToken = default)
+    {
         foreach (var b in bytes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -59,12 +72,36 @@ public static class AsciiPietPlusPlusParser
     /// <param name="cancellationToken">Cancellation token.</param>
     public static PietProgram Parse(byte[] bytes, int codelSize = 1, CancellationToken cancellationToken = default)
     {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return Parse(bytes.AsSpan(), codelSize, cancellationToken);
+    }
+
+    /// <summary>
+    /// Parses ascii-piet++ bytes into a <see cref="PietProgram"/>.
+    /// The bytes are decoded as ASCII text in place; no byte-array
+    /// copy is made.
+    /// </summary>
+    /// <param name="bytes">ASCII-encoded ascii-piet++ content.</param>
+    /// <param name="codelSize">Codel size (1 or greater).</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public static PietProgram Parse(ReadOnlySpan<byte> bytes, int codelSize = 1, CancellationToken cancellationToken = default)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (codelSize < 1)
             throw new ArgumentOutOfRangeException(nameof(codelSize), "codelSize must be 1 or greater.");
         if (bytes.Length == 0)
             throw new InvalidDataException("ascii-piet++ file is empty.");
+#if !NETSTANDARD2_0
         var text = Encoding.ASCII.GetString(bytes).Replace("\r", "").Replace("\n", "");
+#else
+        // See AsciiPietParser.Parse: no span GetString in
+        // netstandard2.0, so decode manually (bytes above ASCII
+        // become '?', matching Encoding.ASCII) rather than copying.
+        var chars = new char[bytes.Length];
+        for (var i = 0; i < bytes.Length; i++)
+            chars[i] = bytes[i] < 0x80 ? (char)bytes[i] : '?';
+        var text = new string(chars).Replace("\r", "").Replace("\n", "");
+#endif
         return InternalParse(text, codelSize, cancellationToken);
     }
 
@@ -76,7 +113,25 @@ public static class AsciiPietPlusPlusParser
     /// <param name="program">Parsed program when successful.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public static bool TryParse(byte[] bytes, int codelSize,
-#if NETSTANDARD2_1_OR_GREATER
+#if !NETSTANDARD2_0
+    [System.Diagnostics.CodeAnalysis.NotNullWhen(true)]
+#endif
+    out PietProgram program,
+    CancellationToken cancellationToken = default)
+    {
+        if (bytes is null) throw new ArgumentNullException(nameof(bytes));
+        return TryParse(bytes.AsSpan(), codelSize, out program, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to parse ascii-piet++ bytes into a <see cref="PietProgram"/>.
+    /// </summary>
+    /// <param name="bytes">ASCII-encoded ascii-piet++ content.</param>
+    /// <param name="codelSize">Codel size (1 or greater).</param>
+    /// <param name="program">Parsed program when successful.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public static bool TryParse(ReadOnlySpan<byte> bytes, int codelSize,
+#if !NETSTANDARD2_0
     [System.Diagnostics.CodeAnalysis.NotNullWhen(true)]
 #endif
     out PietProgram program,

@@ -8,8 +8,8 @@ Piet source generator for .NET.
 dotnet add package Esolang.Piet.Generator
 ```
 
-This installs the latest stable release (4.0.1); no
-`--prerelease` flag is needed. This document describes 4.0.1;
+This installs the latest stable release (4.2.0); no
+`--prerelease` flag is needed. This document describes 4.2.0;
 the generated-runtime scope notes below are new in 4.0.0 and do
 not apply to 3.2.2 or earlier.
 
@@ -164,6 +164,24 @@ Nullable string input (`string?`) treats `null` as empty input.
 `PT0003`. A logger parameter is one of the ways to supply an
 `ILogger`; see [Logger Support](#logger-support).
 
+The containing type may be generic and/or nested
+(`partial class Outer<T> { public partial class Inner { ... } }`);
+the generated partial declaration repeats the whole containing
+chain, including type parameter lists and interface variance.
+The method itself may also be generic: its type parameter list
+and constraint clauses (`class` / `class?` / `struct` /
+`notnull` / `unmanaged` / `new()` / base-type, interface, and
+type-parameter constraints, including `allows ref struct`) are
+repeated on the generated implementation, as a partial method
+requires. The parameter and return types must still be among
+the supported types above, so a parameter or return value of a
+type parameter type reports `PT0003` / `PT0002`, and a `ref` /
+`ref readonly` return reports `PT0002`. Every
+containing type must be declared `partial` and must not be
+`file`-local (the generated part lives in a different file and
+cannot merge with a `file`-local type); otherwise the method
+reports `PT0018` and nothing is generated for it.
+
 ## Required I/O Diagnostics
 
 Exit-code signatures (`int` / `Task<int>` / `ValueTask<int>`) are supported and currently return `0` for normal Piet completion.
@@ -246,7 +264,11 @@ partial class PietSample
 }
 ```
 
-Returns `Task.FromResult(output)`.
+The generated method is `async`: it awaits the same asynchronous
+execution core as the `ValueTask<string>` form below and returns
+the collected output, so a `CancellationToken` parameter (when
+present) can interrupt a long-running program instead of the call
+blocking until completion.
 
 ### 4. Return as `ValueTask<string>`
 
@@ -444,10 +466,10 @@ partial class PietSample
 The generator automatically detects and injects logging support if an `ILogger` or `ILogger<T>` is available. It searches in the following order:
 
 1. **Method Parameters**: If a parameter of type `ILogger` or `ILogger<T>` is declared, it is used directly.
-2. **Primary Constructor Parameters**: If a primary constructor parameter of type `ILogger` or `ILogger<T>` is present in the class, it is used.
-3. **Class Fields**: If no parameter or constructor argument is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
+2. **Class Fields**: If no method parameter is provided, the generator searches for a field of type `ILogger` or `ILogger<T>` within the containing class (including accessible fields in base classes).
+3. **Primary Constructor Parameters**: If no field is found, a primary constructor parameter of type `ILogger` or `ILogger<T>` is used, for instance methods only. A regular constructor parameter is not detected (it is out of scope in the method body); assign it to a field instead.
 
-When a logger is detected, the generated Piet code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged; the generated Piet++ runtime accepts and ignores the logger).
+When a logger is detected, the generated Piet and Piet++ code will emit `Trace` level logs for each color-transition command execution (see [Generated runtime scope](#generated-runtime-scope) for what is and is not logged).
 
 **Example** (requires a reference to
 `Microsoft.Extensions.Logging.Abstractions`, directly or
@@ -487,7 +509,7 @@ at run time. The generated runtime therefore has:
   call; it cannot be observed, captured, or resumed from outside.
 - **No resource limits.** The stack and the output are unbounded,
   and a non-terminating program runs until it is cancelled (see
-  the cancellation difference below) or the process ends, exactly
+  the cancellation note below) or the process ends, exactly
   like any other loop in the application. To run a program under a
   step/time/output bound, or to inspect or resume its state, use
   `Esolang.Piet.Processor` (`PietContext`), `dotnet-piet step` (or
@@ -495,11 +517,12 @@ at run time. The generated runtime therefore has:
   `--max-output-bytes` limited form), or the MCP `piet_step` /
   `piet_run` tools instead.
 - **Logging as the only observation point.** With an `ILogger`
-  (see [Logger Support](#logger-support)), the generated Piet
-  runtime emits a `Trace` log for each color transition that
-  executes a command. White slides and transitions that execute no
-  command are not logged, and the generated Piet++ runtime accepts
-  the logger argument but emits no logs at all.
+  (see [Logger Support](#logger-support)), the generated Piet and
+  Piet++ runtimes emit a `Trace` log for each color transition
+  that executes a command (`Executing Piet command: op=...` /
+  `Executing Piet++ command: op=...`, with the block size as
+  `value`). White slides and transitions that execute no command
+  are not logged.
 
 The generated runtime also differs from `Esolang.Piet.Processor`
 in a few observable semantics:
@@ -521,12 +544,17 @@ in a few observable semantics:
   consumed lazily) while it runs; a non-terminating program never
   yields. The Piet enumerable form and both
   `IAsyncEnumerable<byte>` forms stream output as it is produced.
-- **Cancellation differs by language.** The generated Piet loops
+- **Cancellation throws.** The generated Piet and Piet++ loops
   check the `CancellationToken` on every iteration and throw
-  `OperationCanceledException` when it fires. The generated
-  Piet++ loops instead stop silently and return normally (with
-  whatever output was produced so far), so a cancelled Piet++
-  method is indistinguishable from one that terminated.
+  `OperationCanceledException` when it fires, including a token
+  that is already cancelled before the first command. Output
+  already written to a `TextWriter`/`PipeWriter` or already
+  yielded from a streaming enumerable form (Piet
+  `IEnumerable<byte>`, both `IAsyncEnumerable<byte>` forms) stays
+  observable;
+  buffered output (a `string` return, or the buffered Piet++
+  `IEnumerable<byte>` form) is discarded with the exception
+  instead of being returned as a partial result.
 
 ## Samples
 
