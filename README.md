@@ -2,8 +2,7 @@
 
 [![.NET](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml)
 
-> This document describes 4.1.2 plus the features added after
-> 4.1.2 (not yet released). The `step` debugging command,
+> This document describes 4.2.0. The `step` debugging command,
 > state tokens, the MCP `piet_step`/`piet_parse` tools, and the
 > `PietContext` step/state APIs are new in 4.0.0 and are not
 > available in 3.2.2 or earlier.
@@ -77,7 +76,9 @@ the cancellation behavior.
 | Output parameter (at most one) | `TextWriter`, `PipeWriter` |
 | Other parameters | `CancellationToken`, `ILogger` / `ILogger<T>` (a logger can also come from a primary-constructor parameter or a field) |
 
-`byte[]` / `byte[]?` input is not supported. See the
+`byte[]` / `byte[]?` input is not supported. The containing
+type may be generic and/or nested, and the method itself may
+also be generic (new in 4.2.0). See the
 [Generator README](./Generator/README.md#supported-method-signatures)
 for the combination rules.
 
@@ -101,7 +102,7 @@ dotnet tool install -g dotnet-piet
 dotnet tool install -g dotnet-piet-mcp
 ```
 
-These commands install the latest stable release (4.1.2); no
+These commands install the latest stable release (4.2.0); no
 `--prerelease` flag is needed. GitHub Releases also carry
 standalone Native AOT executable zips and, for `dotnet-piet-mcp`,
 MCP Bundles (`.mcpb`, one per RID: win-x64, linux-x64, osx-x64,

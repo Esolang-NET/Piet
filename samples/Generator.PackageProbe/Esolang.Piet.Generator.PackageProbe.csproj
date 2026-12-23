@@ -16,7 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Esolang.Piet.Generator" Version="4.1.2" PrivateAssets="all" />
+    <PackageReference Include="Esolang.Piet.Generator" Version="4.2.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
