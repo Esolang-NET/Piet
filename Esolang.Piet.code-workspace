@@ -13,6 +13,10 @@
 			"path": "Generator.Tests"
 		},
 		{
+			"name": "Esolang.Piet.Generator.CoverageProbe",
+			"path": "Generator.CoverageProbe"
+		},
+		{
 			"name": "samples/Esolang.Piet.Generator.UseConsole",
 			"path": "samples/Generator.UseConsole"
 		},
@@ -23,6 +27,10 @@
 		{
 			"name": "Esolang.Piet.Interpreter.Tests",
 			"path": "Interpreter.Tests"
+		},
+		{
+			"name": "Esolang.Piet.Interpreter.Step",
+			"path": "Interpreter.Step"
 		},
 		{
 			"name": "Esolang.Piet.Interpreter.Mcp",
@@ -50,6 +58,9 @@
 		},
 		{
 			"path": "samples"
+		},
+		{
+			"path": "share"
 		}
 	],
 	"settings": {
@@ -61,8 +72,10 @@
 			"**/Thumbs.db": true,
 			"Generator": true,
 			"Generator.Tests": true,
+			"Generator.CoverageProbe": true,
 			"Interpreter": true,
 			"Interpreter.Tests": true,
+			"Interpreter.Step": true,
 			"Interpreter.Mcp": true,
 			"Interpreter.Mcp.Tests": true,
 			"Parser": true,
@@ -70,7 +83,8 @@
 			"Processor": true,
 			"Processor.Tests": true,
 			"samples": true,
-			"Generator.UseConsole": true
+			"Generator.UseConsole": true,
+			"share": true
 		}
 	},
 	"extensions": {
