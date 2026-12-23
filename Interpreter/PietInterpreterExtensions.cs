@@ -232,18 +232,24 @@ public static class PietInterpreterExtensions
     {
         var tokenArgument = new Argument<string>("token")
         {
-            Description = "State token from a previous step/run result (\"-\" reads the token from standard input).",
+            Description = "State token from a previous step/run result, or with --from-json the state JSON form to turn back into a token (\"-\" reads either from standard input).",
+        };
+        var fromJsonOption = new Option<bool>("--from-json")
+        {
+            Description = "Turn a state JSON form (as written by this command without --from-json) back into a state token, written to standard output. Only a form with the source embedded (sr) is accepted: a hash-only form (sh) and a completed (trapped) state are refused. The form is validated structurally (including the Piet++ node graph) and the issued token is decoded back to confirm it carries the same state. There is no MCP equivalent and no --force flag: Piet has no fingerprint state to drop, so nothing is lost on the way back.",
         };
 
-        var stateCommand = new Command("state", "Decode a state token and write its contents as JSON without executing anything: the compact short-key envelope (v format version, lg language tag 2 = Piet, sr embedded source or sh source hash, sy \"ascii-piet++\" for Piet++ and absent for standard Piet, wd/ht program dimensions, st cumulative steps, ic input consumed, cl input declared complete, x the Piet state with p position, dp/cc, and s stack or the Piet++ n/c/pa graph form; null, false, and zero values are omitted). The JSON is read-only: it describes the token and cannot be turned back into one. Exit codes: 0 success, 1 invalid token.")
+        var stateCommand = new Command("state", "Decode a state token and write its contents as JSON without executing anything: the compact short-key envelope (v format version, lg language tag 2 = Piet, sr embedded source or sh source hash, sy \"ascii-piet++\" for Piet++ and absent for standard Piet, wd/ht program dimensions, st cumulative steps, ic input consumed, cl input declared complete, x the Piet state with p position, dp/cc, and s stack or the Piet++ n/c/pa graph form; null, false, and zero values are omitted). With --from-json, turn such a form with an embedded source back into a state token instead. Exit codes: 0 success, 1 invalid token or JSON form.")
         {
             tokenArgument,
+            fromJsonOption,
         };
 
         stateCommand.SetAction((parseResult, cancellationToken) =>
         {
             var token = parseResult.GetValue(tokenArgument)!;
-            return PietStateCommandActions.StateAsync(token, cancellationToken);
+            var fromJson = parseResult.GetValue(fromJsonOption);
+            return PietStateCommandActions.StateAsync(token, fromJson, cancellationToken);
         });
 
         return stateCommand;

@@ -8,7 +8,7 @@ using System.Text.Json.Serialization;
 namespace Esolang.Piet.Interpreter.Step;
 
 /// <summary>
-/// The read-only JSON form of a Piet state token, as written by
+/// The JSON form of a Piet state token, as written by
 /// <c>dotnet-piet state</c> and returned in the <c>state</c> field of
 /// the MCP <c>piet_state</c> result. The shape is the envelope shared
 /// with the other Esolang-NET languages, duplicated here rather than
@@ -16,8 +16,10 @@ namespace Esolang.Piet.Interpreter.Step;
 /// because the form is meant to be compact and machine-read rather
 /// than human-read, and <see langword="null"/> / <see langword="false"/>
 /// / zero values are omitted, so an absent key reads as its default
-/// (documented per property). There is no JSON-to-token direction:
-/// the form describes a token, it does not create one.
+/// (documented per property). The form can be turned back into a
+/// token with an embedded source through the CLI
+/// (<c>dotnet-piet state --from-json</c>); there is no MCP
+/// reverse tool.
 /// </summary>
 /// <param name="FormatVersion">State JSON format version (<c>v</c>); always 1.</param>
 /// <param name="Language">
@@ -273,7 +275,7 @@ public sealed class PietStateJsonValueConverter
 /// <c>timeout</c>.
 /// </param>
 /// <param name="State">
-/// The token's read-only JSON form (the short-key envelope), or
+/// The token's JSON form (the short-key envelope), or
 /// <see langword="null"/> when the token was rejected.
 /// </param>
 /// <param name="Error">Error detail, or <see langword="null"/> on success.</param>
@@ -282,14 +284,14 @@ public sealed record PietStateResult(
     [property: Description("Outcome of the inspection: completed, invalid_request, or timeout. Always check this field: outcomes are reported in this structured result and do not set the MCP result's isError flag.")]
     string Status,
     [property: JsonPropertyName("state")]
-    [property: Description("The state token's read-only JSON form, or null when the token was rejected. Short-key envelope: v format version (1), lg language tag (2 = Piet), sr embedded source or sh source hash (lowercase hex), sy \"ascii-piet++\" for Piet++ (absent = standard Piet, the ascii-piet default), wd/ht program dimensions in codels, st cumulative steps, ic cumulative input consumed, cl input declared complete, x the Piet state. Null, false, and zero values are omitted, so an absent key reads as its default. Inside x: p position [x,y] (absent [0,0]), dp direction pointer (absent 0 = right), cc codel chooser (absent 0 = left), s standard stack bottom-first (absent when empty); Piet++ instead uses the graph form n (node table in first-reach order from the parents then the current stack; each node is its elements bottom first, integers as numbers and nested stacks as [id] references to a node's index in n, preserving sharing), c current node id (absent 0), pa parent node ids outermost first (absent when none); n/c/pa are all absent for a single empty current stack with no parents.")]
+    [property: Description("The state token's JSON form, or null when the token was rejected. Short-key envelope: v format version (1), lg language tag (2 = Piet), sr embedded source or sh source hash (lowercase hex), sy \"ascii-piet++\" for Piet++ (absent = standard Piet, the ascii-piet default), wd/ht program dimensions in codels, st cumulative steps, ic cumulative input consumed, cl input declared complete, x the Piet state. Null, false, and zero values are omitted, so an absent key reads as its default. Inside x: p position [x,y] (absent [0,0]), dp direction pointer (absent 0 = right), cc codel chooser (absent 0 = left), s standard stack bottom-first (absent when empty); Piet++ instead uses the graph form n (node table in first-reach order from the parents then the current stack; each node is its elements bottom first, integers as numbers and nested stacks as [id] references to a node's index in n, preserving sharing), c current node id (absent 0), pa parent node ids outermost first (absent when none); n/c/pa are all absent for a single empty current stack with no parents.")]
     JsonElement? State,
     [property: JsonPropertyName("error")]
     [property: Description("Error or limit detail, or null when status is completed.")]
     string? Error);
 
 /// <summary>
-/// Converts a Piet state token to its read-only JSON form
+/// Converts between a Piet state token and its JSON form
 /// (<see cref="PietStateJson"/>), shared by the
 /// <c>dotnet-piet state</c> command and the MCP <c>piet_state</c>
 /// tool so both surfaces emit the same object for the same token.
@@ -298,7 +300,7 @@ public sealed record PietStateResult(
 /// library surface stays about execution and tokens, not this
 /// inspection form.
 /// </summary>
-static class PietStateTokenJson
+static partial class PietStateTokenJson
 {
     // The shared state-token language number for Piet
     // (StateTokenLanguage.Piet), duplicated as a literal so the
@@ -318,6 +320,11 @@ static class PietStateTokenJson
         new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            // The Web defaults read numbers from strings ("v":"1");
+            // the state form is machine-written with real numbers,
+            // and the JSON-to-token reader must not accept a
+            // stringly-typed envelope the writer never produces.
+            NumberHandling = JsonNumberHandling.Strict,
         });
 
     // Decodes and converts a token. A rejected token (malformed,
@@ -328,19 +335,13 @@ static class PietStateTokenJson
     internal static PietStateResult ConvertToken(
         string token, CancellationToken cancellationToken = default)
     {
-        PietStateTokenData data;
-        try
-        {
-            data = PietStateToken.Decode(token, cancellationToken);
-        }
-        catch (PietStateTokenException ex)
-        {
-            return Invalid(ex.Message);
-        }
-        var envelope = FromData(data, cancellationToken);
+        if (!TryGetState(
+                token, out var envelope, out var warnings,
+                cancellationToken))
+            return Invalid(warnings[0].Message);
         cancellationToken.ThrowIfCancellationRequested();
         var state = JsonSerializer.SerializeToElement(
-            envelope, JsonContext.PietStateJson);
+            envelope!, JsonContext.PietStateJson);
         // Serialization itself cannot observe the token; a
         // cancellation that landed during it still wins over
         // returning the completed result.

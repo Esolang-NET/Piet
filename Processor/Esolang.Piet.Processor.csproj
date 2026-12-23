@@ -19,8 +19,13 @@
 
   <ItemGroup>
     <!-- Tests exercise the internal state-token payload and the
-         shell/fill graph construction of PietResumeStack. -->
+         shell/fill graph construction of PietResumeStack. The
+         shared CLI/MCP core builds Piet++ stack graphs from the
+         state JSON form (shell/fill) and reuses the flood fill /
+         retry rules to recognize a completed (trapped) state
+         before issuing a token for it. -->
     <InternalsVisibleTo Include="Piet.Processor.Tests" />
+    <InternalsVisibleTo Include="Esolang.Piet.Interpreter.Step" />
   </ItemGroup>
 
   <ItemGroup>

@@ -447,4 +447,94 @@ public class StateCommandTests
         await Assert.That(envelope.State.Nodes![1][1].IsReference)
             .IsTrue();
     }
+
+    [Test]
+    [NotInParallel]
+    public async Task State_FromJsonArgument_WritesToken(
+        CancellationToken cancellationToken)
+    {
+        var result = await RunCapturedAsync(
+            ["state", "--from-json",
+             """{"v":1,"lg":2,"sr":"ab","wd":2,"ht":1,"x":{"s":[1,2]}}"""],
+            cancellationToken: cancellationToken);
+
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        await Assert.That(result.Stderr).IsEqualTo(string.Empty);
+        var data = PietStateToken.Decode(
+            result.Stdout.Trim(), cancellationToken);
+        await Assert.That(data.Source).IsEqualTo("ab");
+        await Assert.That(data.Resume.Stack.Values
+            .Select(static value => value.IntValue))
+            .IsEquivalentTo([1, 2]);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task State_FromJsonStdin_WritesToken(
+        CancellationToken cancellationToken)
+    {
+        var result = await RunCapturedAsync(
+            ["state", "--from-json", "-"],
+            stdin: """{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[[1]],[5]]}}""" + "\n",
+            cancellationToken: cancellationToken);
+
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        await Assert.That(result.Stderr).IsEqualTo(string.Empty);
+        var data = PietStateToken.Decode(
+            result.Stdout.Trim(), cancellationToken);
+        await Assert.That(data.Language)
+            .IsEqualTo(LanguageType.PietPlusPlus);
+        await Assert.That(
+            data.Resume.Stack.Values[0].Stack!.Values[0].IntValue)
+            .IsEqualTo(5);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task State_FromJsonHashOnly_ErrorOnStderrExit1(
+        CancellationToken cancellationToken)
+    {
+        var result = await RunCapturedAsync(
+            ["state", "--from-json",
+             """{"v":1,"lg":2,"sh":"6a1bcab6070bbf48888c2906034d8fbc","wd":2,"ht":1,"x":{}}"""],
+            cancellationToken: cancellationToken);
+
+        await Assert.That(result.ExitCode).IsEqualTo(1);
+        await Assert.That(result.Stdout).IsEqualTo(string.Empty);
+        await Assert.That(result.Stderr).Contains("error: ")
+            .And.Contains("hash-only");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task State_FromJsonStdinTooLong_ErrorOnStderrExit1(
+        CancellationToken cancellationToken)
+    {
+        var result = await RunCapturedAsync(
+            ["state", "--from-json", "-"],
+            stdin: new string(
+                'a', PietStateTokenJson.MaxJsonLength + 65_537),
+            cancellationToken: cancellationToken);
+
+        await Assert.That(result.ExitCode).IsEqualTo(1);
+        await Assert.That(result.Stdout).IsEqualTo(string.Empty);
+        await Assert.That(result.Stderr)
+            .Contains("state JSON exceeds the maximum length");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task State_FromJsonPreCancelled_ExitsQuietly()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var result = await RunCapturedAsync(
+            ["state", "--from-json",
+             """{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[1]]}}"""],
+            cancellationToken: cancellation.Token);
+
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        await Assert.That(result.Stdout).IsEqualTo(string.Empty);
+    }
 }

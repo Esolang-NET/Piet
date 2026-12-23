@@ -197,10 +197,10 @@ dotnet-piet path/to/program.png --max-steps 1000 --json
 The `state` subcommand decodes a state token and writes its
 contents as one JSON object, without executing anything (`-` reads
 the token from standard input). The MCP server's `piet_state` tool
-returns the same object in its result's `state` field. The form is
-read-only: it describes a token and cannot be edited back into
-one; resume with `step --state` / `--state` (or the MCP `state`
-argument) passing the original token.
+returns the same object in its result's `state` field. With
+`--from-json`, the same subcommand turns such a form back into a
+state token (see below); resume with `step --state` / `--state`
+(or the MCP `state` argument) passing the token.
 
 The object is the compact envelope shared with the other
 Esolang-NET languages: one- or two-character keys, and `null`,
@@ -246,6 +246,35 @@ dotnet-piet state <token>
 An invalid token (malformed, wrong language or version, over a
 size limit) writes `error: <message>` to standard error and exits
 with code `1`; success exits `0`.
+
+The reverse direction, `dotnet-piet state --from-json <json>`
+(`-` reads the JSON from standard input), validates a form as
+above and writes the state token it describes to standard
+output, without executing anything:
+
+```bash
+dotnet-piet state --from-json '{"v":1,"lg":2,"sr":"ab","wd":2,"ht":1,"x":{"s":[1,2]}}'
+# the state token for that state, resumable with step --state
+```
+
+Only a form with the source embedded (`sr`) can be turned back:
+a hash-only form (`sh` without `sr`) is refused, as is a
+completed state (the interpreter trapped, unable to move in any
+direction — resuming it would end immediately). The form is
+validated structurally before a token is issued — format version
+and language tag, unknown or duplicated keys, dimensions,
+cumulative step/input counts within the token bounds,
+position/`dp`/`cc` ranges, the stack form matching the language,
+and for Piet++ the node graph (reference range, cycles,
+unreachable nodes, nesting and parent depth within the token
+limits) — the embedded source must parse as its format and fit
+`wd`/`ht`, and the issued token is decoded back to confirm it
+carries the same state. A refused form writes `error: <message>`
+to standard error and exits with code `1`; success exits `0` and
+warns about nothing, because nothing is dropped on the way back.
+There is no MCP equivalent (no reverse `piet_state` tool) and no
+`--force` flag: Piet has no fingerprint state to drop, so a
+conversion either loses nothing or is refused.
 
 Or with the included launch profile in this repository:
 
