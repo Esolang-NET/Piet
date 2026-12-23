@@ -380,6 +380,7 @@ jobs:
               -f name="$package_id" \
               -f digest="sha256:${digest}" \
               -f registry_url="https://www.nuget.org/" \
+              -f repository="$package_id" \
               -f version="$version" \
               -f artifact_url="https://www.nuget.org/packages/${package_id}/${version}"; then
               echo "::warning::Failed to register storage record for ${package_id} ${version}"
