@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- `dotnet-piet`: the state JSON form can now be turned back into a state token with `dotnet-piet state --from-json <json>` (`-` reads the JSON from standard input), writing the issued token to standard output without executing anything. Only a form with the source embedded (`sr`) is accepted: a hash-only form (`sh` without `sr`) is refused, as is a completed state (the interpreter trapped, unable to move in any direction). The form is validated structurally before issuance — format version and language tag, unknown or duplicated keys, dimensions and cumulative-count bounds, position/`dp`/`cc` ranges, the stack form matching the language, and for Piet++ the node graph (reference range, cycles, unreachable nodes, nesting and parent depth within the token limits) — the embedded source must parse as its format and fit `wd`/`ht`, and the issued token is decoded back to confirm it carries the same state before it is handed out. A refused form is `error: <message>` on standard error with exit code `1`. The conversion is CLI-only: there is no MCP reverse tool, and no `--force` flag, because Piet has no fingerprint state to drop on the way back — a conversion either loses nothing or is refused. Internally both directions share a synchronous `TryGetState`/`TrySetState` pair in the shared CLI/MCP core, returning `false` plus a warning list (stable code plus caller-safe message) on rejection and an empty warning list on success; the Processor assembly now grants the shared core internal access for the Piet++ shell/fill graph construction and the flood-fill/retry rules the completed-state check reuses.
+
 ## [4.2.0] - 2026-12-23
 
 ### Changed

@@ -318,9 +318,10 @@ public static class PietMcpTools
     /// the program dimensions, cumulative steps and input count,
     /// whether the input was declared complete, and the full
     /// interpreter state (position, direction pointer, codel
-    /// chooser, and stack, including Piet++ parent stacks). The form
-    /// is read-only: it describes a token and cannot be turned back
-    /// into one.
+    /// chooser, and stack, including Piet++ parent stacks). There
+    /// is no MCP reverse tool; turning a form with an embedded
+    /// source back into a token is CLI-only
+    /// (<c>dotnet-piet state --from-json</c>).
     /// </summary>
     /// <param name="state">State token from a previous <c>piet_run</c> or <c>piet_step</c> result to inspect.</param>
     /// <param name="timeoutMs">Inspection timeout in milliseconds, including state token decoding (default 5000, capped at 30000).</param>
@@ -345,7 +346,7 @@ public static class PietMcpTools
         "and the stack in full (not truncated as in piet_step): s is the standard Piet stack as an integer array, bottom element first, absent when empty; " +
         "Piet++ instead uses the graph form mirroring the token payload: n is the stack-node table in first-reach order from the parent stacks (outermost first) and then the current stack, each node its elements bottom first with integers as numbers and nested stacks as one-element arrays [id] referencing that node's index in n (so a shared stack keeps one id and sharing is preserved exactly), c the current stack's node id (absent 0), and pa the parent stacks' node ids outermost first (absent when none); n/c/pa are all absent for a single empty current stack with no parents. " +
         "Steps appear only as the envelope's st, never repeated inside x. " +
-        "The form is read-only: it describes the token and cannot be edited back into one; resume with piet_run/piet_step passing the original token as state. " +
+        "There is no MCP tool for the reverse direction: turning a form with an embedded source back into a token is CLI-only (dotnet-piet state --from-json); resume here with piet_run/piet_step passing the token as state. " +
         "A malformed, wrong-language, wrong-version, or over-limit token is invalid_request with the decoder's message; inspection is bounded by timeoutMs. " +
         "Check the status field of the result for the outcome (completed, invalid_request, timeout).")]
     public static async Task<PietStateResult> StateAsync(
@@ -542,7 +543,7 @@ public static class PietMcpServer
                 "State tokens are shared with the dotnet-piet CLI: a token issued here can be resumed with dotnet-piet step --state or dotnet-piet --state, and a token the CLI issues (from an image, as converted text plus dimensions) can be resumed here. " +
                 "Use piet_state to decode a state token and inspect its full contents as JSON " +
                 "(source or hash, format, dimensions, cumulative steps/input, inputClosed, position, dp/cc, and the full stack including Piet++ parent stacks) " +
-                "without executing anything; the form is read-only and cannot be turned back into a token. " +
+                "without executing anything; there is no MCP reverse tool (turning a form with an embedded source back into a token is CLI-only, dotnet-piet state --from-json). " +
                 "Use piet_parse to convert between a Piet image and ascii-piet/ascii-piet++ text: " +
                 "pass imageBase64 to get text suitable as piet_run/piet_step source, or source text to render a PNG image " +
                 "(returned as an image content block and imageBase64). Its result always carries colorTable, the full " +

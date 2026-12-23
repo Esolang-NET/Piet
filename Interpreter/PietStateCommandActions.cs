@@ -5,35 +5,44 @@ using System.Text;
 namespace Esolang.Piet.Interpreter;
 
 // The `state` subcommand: decode a state token and write its
-// read-only JSON form (the short-key envelope the MCP piet_state
-// tool returns in its state field) to standard output. Nothing is
-// executed and no token is issued; the JSON describes the token, it
-// cannot be turned back into one.
+// JSON form (the short-key envelope the MCP piet_state tool
+// returns in its state field) to standard output, or with
+// --from-json turn such a form (embedded source only) back into a
+// state token. Nothing is executed either way. There is no
+// --force flag: Piet has no fingerprint state to drop on the way
+// back, so a conversion either loses nothing or is refused.
 static class PietStateCommandActions
 {
     public static async Task<int> StateAsync(
-        string token, CancellationToken cancellationToken)
+        string token, bool fromJson, CancellationToken cancellationToken)
     {
         try
         {
-            // "-" reads the token from standard input, so a token
-            // captured from a step/run result can be piped in
+            // "-" reads the token (or, with --from-json, the JSON
+            // form) from standard input, so a token captured from
+            // a step/run result or a JSON form can be piped in
             // without shell quoting or argument-length limits.
             // Surrounding whitespace (the trailing newline of a
-            // piped line) is trimmed; an argument token is taken
-            // exactly as given.
+            // piped line) is trimmed; an argument is taken exactly
+            // as given.
             if (token == "-")
             {
-                var stdinToken = await ReadTokenFromStdinAsync(
-                    cancellationToken);
-                if (stdinToken is null)
+                var limit = fromJson
+                    ? PietStateTokenJson.MaxJsonLength + 65_536
+                    : PietStateToken.MaxTokenLength + 65_536;
+                var stdin = await ReadFromStdinAsync(
+                    limit, cancellationToken);
+                if (stdin is null)
                 {
-                    Console.Error.WriteLine(
-                        $"error: The state token exceeds the maximum length of {PietStateToken.MaxTokenLength} characters.");
+                    Console.Error.WriteLine(fromJson
+                        ? $"error: The state JSON exceeds the maximum length of {PietStateTokenJson.MaxJsonLength} characters."
+                        : $"error: The state token exceeds the maximum length of {PietStateToken.MaxTokenLength} characters.");
                     return 1;
                 }
-                token = stdinToken;
+                token = stdin;
             }
+            if (fromJson)
+                return FromJson(token, cancellationToken);
             var result = PietStateTokenJson.ConvertToken(
                 token, cancellationToken);
             if (result.State is { } state)
@@ -52,15 +61,36 @@ static class PietStateCommandActions
         }
     }
 
-    // Reads standard input up to a bound a little past the maximum
-    // token length (the slack covers surrounding whitespace), so a
-    // piped stream cannot be buffered without limit before the
-    // decoder's own length check can run. Returns the trimmed
-    // token, or null when the input exceeds the bound.
-    static async Task<string?> ReadTokenFromStdinAsync(
-        CancellationToken cancellationToken)
+    // The --from-json direction: validate the form and write the
+    // issued token to standard output. Rejection warnings go to
+    // standard error as errors with exit code 1; a successful
+    // conversion warns about nothing (nothing is dropped), but
+    // any warning would still be reported on standard error
+    // without failing the command.
+    static int FromJson(
+        string json, CancellationToken cancellationToken)
     {
-        var limit = PietStateToken.MaxTokenLength + 65_536;
+        var converted = PietStateTokenJson.TrySetState(
+            json, out var issued, out var warnings, cancellationToken);
+        foreach (var warning in warnings)
+        {
+            Console.Error.WriteLine(converted
+                ? $"warning: {warning.Message}"
+                : $"error: {warning.Message}");
+        }
+        if (!converted)
+            return 1;
+        Console.Out.WriteLine(issued);
+        return 0;
+    }
+
+    // Reads standard input up to the given bound, so a piped
+    // stream cannot be buffered without limit before the length
+    // checks can run. Returns the trimmed input, or null when it
+    // exceeds the bound.
+    static async Task<string?> ReadFromStdinAsync(
+        int limit, CancellationToken cancellationToken)
+    {
         var builder = new StringBuilder();
         var buffer = new char[8192];
         int read;

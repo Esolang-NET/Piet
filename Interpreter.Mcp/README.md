@@ -281,9 +281,10 @@ omitted and the stack in full (standard Piet as the integer array
 `x.s`; Piet++ as the `x.n`/`x.c`/`x.pa` node-table graph form
 with `[id]` references, preserving stack sharing). See the
 [dotnet-piet README](../Interpreter/README.md#inspecting-a-state-token-with-state)
-for the full key table. The form is read-only: it describes the
-token and cannot be edited back into one; resume by passing the
-original token as `state` to `piet_run`/`piet_step`. A malformed,
+for the full key table. There is no MCP tool for the reverse
+direction: turning a form with an embedded source back into a
+token is CLI-only (`dotnet-piet state --from-json`); resume here
+by passing the token as `state` to `piet_run`/`piet_step`. A malformed,
 wrong-language, wrong-version, or over-limit token is
 `invalid_request` with the decoder's message.
 
