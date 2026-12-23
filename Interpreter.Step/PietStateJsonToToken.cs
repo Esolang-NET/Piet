@@ -81,13 +81,6 @@ static partial class PietStateTokenJson
     // cannot be buffered without limit.
     internal const int MaxJsonLength = 64 * 1024 * 1024;
 
-    // Cumulative-count headroom, mirroring the token decoder's
-    // bounds (PietStateToken.MaxStepsAdvance / MaxInputAdvance,
-    // internal to the Processor): a form at the very top of the
-    // range would issue a token Decode rejects, so it is refused
-    // here instead.
-    const long MaxStepsAdvance = 100_000_000;
-    const long MaxInputAdvance = 65_536;
 
     static readonly string[] EnvelopeKeys =
         ["v", "lg", "sr", "sh", "sy", "wd", "ht", "st", "ic", "cl", "x"];
@@ -184,6 +177,12 @@ static partial class PietStateTokenJson
             if (CheckKeys(document.RootElement) is { } keyWarning)
             {
                 warnings = [keyWarning];
+                return false;
+            }
+            if (CheckArrayLimits(document.RootElement)
+                is { } limitWarning)
+            {
+                warnings = [limitWarning];
                 return false;
             }
             // Deserialize from the already-parsed document, so a
@@ -345,17 +344,81 @@ static partial class PietStateTokenJson
         return null;
     }
 
+    // Rejects stack arrays past the token limits before
+    // deserialization materializes them: a near-limit form could
+    // otherwise hold tens of millions of elements (the JSON text,
+    // the parsed document, and the CLR arrays alive at once)
+    // before the structural validation could refuse it. Only
+    // array shapes are measured; anything else is left to the
+    // deserializer, which rejects it as InvalidJson. The
+    // structural validation below therefore does not repeat
+    // these bounds.
+    static PietStateJsonWarning? CheckArrayLimits(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("x", out var state)
+            || state.ValueKind != JsonValueKind.Object)
+            return null;
+        if (state.TryGetProperty("s", out var stack)
+            && stack.ValueKind == JsonValueKind.Array
+            && stack.GetArrayLength()
+                > PietStateToken.MaxStackElements)
+            return StackTooLarge();
+        if (state.TryGetProperty("pa", out var parents)
+            && parents.ValueKind == JsonValueKind.Array
+            && parents.GetArrayLength()
+                > PietStateToken.MaxParentDepth)
+            return new PietStateJsonWarning(
+                PietStateJsonWarningCode.LimitExceeded,
+                "The state JSON parent depth exceeds the maximum.");
+        if (!state.TryGetProperty("n", out var nodes)
+            || nodes.ValueKind != JsonValueKind.Array)
+            return null;
+        if (nodes.GetArrayLength() > PietStateToken.MaxStackNodes)
+            return StackTooLarge();
+        long totalElements = 0;
+        foreach (var node in nodes.EnumerateArray())
+        {
+            if (node.ValueKind != JsonValueKind.Array)
+                continue;
+            totalElements += node.GetArrayLength();
+            if (totalElements > PietStateToken.MaxStackElements)
+                return StackTooLarge();
+        }
+        return null;
+    }
+
+    static PietStateJsonWarning StackTooLarge()
+        => new(
+            PietStateJsonWarningCode.LimitExceeded,
+            "The state JSON stack exceeds the maximum size.");
+
     // A key name safe to echo in a warning: truncated, with
     // control characters (terminal escapes included) replaced, so
     // a hostile or accidental form cannot flood or repaint the
     // caller's terminal through the error message.
     static string DisplayKey(string name)
     {
-        var shown = name.Length <= 32 ? name : name[..32] + "...";
+        var length = Math.Min(name.Length, 32);
+        // Do not split a surrogate pair at the truncation point.
+        if (length < name.Length && char.IsHighSurrogate(name[length - 1]))
+            length--;
+        var shown = length == name.Length
+            ? name
+            : name[..length] + "...";
         return string.Create(shown.Length, shown, static (span, source) =>
         {
             for (var i = 0; i < source.Length; i++)
-                span[i] = source[i] is < ' ' or '\u007f' ? '?' : source[i];
+            {
+                // C0/C1 controls (terminal escapes), bidi and
+                // other format characters never reach the terminal.
+                span[i] = char.IsControl(source[i])
+                    || System.Globalization.CharUnicodeInfo
+                        .GetUnicodeCategory(source[i])
+                        == System.Globalization.UnicodeCategory.Format
+                    ? '?'
+                    : source[i];
+            }
         });
     }
 
@@ -403,6 +466,14 @@ static partial class PietStateTokenJson
                     "The state JSON carries neither sr (embedded source) nor sh (source hash).");
             return false;
         }
+        if (System.Text.Encoding.UTF8.GetByteCount(envelope.Source)
+            > PietStateToken.MaxSourceLength)
+        {
+            warning = new PietStateJsonWarning(
+                PietStateJsonWarningCode.LimitExceeded,
+                "The state JSON embedded source exceeds the maximum size.");
+            return false;
+        }
         LanguageType language;
         if (envelope.Syntax is null or "ascii-piet")
             language = LanguageType.Piet;
@@ -412,7 +483,7 @@ static partial class PietStateTokenJson
         {
             warning = new PietStateJsonWarning(
                 PietStateJsonWarningCode.InvalidValue,
-                "The state JSON sy must be \"ascii-piet++\" or absent (standard Piet).");
+                "The state JSON sy must be \"ascii-piet++\", \"ascii-piet\", or absent (standard Piet).");
             return false;
         }
         if (envelope.Width < 1 || envelope.Height < 1)
@@ -438,7 +509,7 @@ static partial class PietStateTokenJson
                 "The state JSON st must not be negative.");
             return false;
         }
-        if (steps > long.MaxValue - MaxStepsAdvance)
+        if (steps > long.MaxValue - PietStateToken.MaxStepsAdvance)
         {
             warning = new PietStateJsonWarning(
                 PietStateJsonWarningCode.LimitExceeded,
@@ -453,7 +524,7 @@ static partial class PietStateTokenJson
                 "The state JSON ic must not be negative.");
             return false;
         }
-        if (inputConsumed > long.MaxValue - MaxInputAdvance)
+        if (inputConsumed > long.MaxValue - PietStateToken.MaxInputAdvance)
         {
             warning = new PietStateJsonWarning(
                 PietStateJsonWarningCode.LimitExceeded,
@@ -515,13 +586,6 @@ static partial class PietStateTokenJson
                 return false;
             }
             var values = state.Stack ?? [];
-            if (values.Length > PietStateToken.MaxStackElements)
-            {
-                warning = new PietStateJsonWarning(
-                    PietStateJsonWarningCode.LimitExceeded,
-                    "The state JSON stack exceeds the maximum size.");
-                return false;
-            }
             stack = new PietResumeStack(
                 [.. values.Select(static value => new PietResumeValue(value))]);
             parents = [];
@@ -591,13 +655,6 @@ static partial class PietStateTokenJson
                 "The state JSON x.n must hold at least the current stack node.");
             return false;
         }
-        if (nodes.Length > PietStateToken.MaxStackNodes)
-        {
-            warning = new PietStateJsonWarning(
-                PietStateJsonWarningCode.LimitExceeded,
-                "The state JSON stack exceeds the maximum size.");
-            return false;
-        }
         var current = state.Current ?? 0;
         if (current < 0 || current >= nodes.Length)
         {
@@ -607,13 +664,6 @@ static partial class PietStateTokenJson
             return false;
         }
         var parentIds = state.Parents ?? [];
-        if (parentIds.Length > PietStateToken.MaxParentDepth)
-        {
-            warning = new PietStateJsonWarning(
-                PietStateJsonWarningCode.LimitExceeded,
-                "The state JSON parent depth exceeds the maximum.");
-            return false;
-        }
         foreach (var parentId in parentIds)
         {
             if (parentId < 0 || parentId >= nodes.Length)
@@ -625,7 +675,6 @@ static partial class PietStateTokenJson
             }
         }
 
-        long totalElements = 0;
         for (var i = 0; i < nodes.Length; i++)
         {
             if ((i & 0x3FF) == 0)
@@ -635,14 +684,6 @@ static partial class PietStateTokenJson
                 warning = new PietStateJsonWarning(
                     PietStateJsonWarningCode.InvalidValue,
                     "A state JSON x.n node must be an array of elements.");
-                return false;
-            }
-            totalElements += nodes[i].Length;
-            if (totalElements > PietStateToken.MaxStackElements)
-            {
-                warning = new PietStateJsonWarning(
-                    PietStateJsonWarningCode.LimitExceeded,
-                    "The state JSON stack exceeds the maximum size.");
                 return false;
             }
             foreach (var element in nodes[i])

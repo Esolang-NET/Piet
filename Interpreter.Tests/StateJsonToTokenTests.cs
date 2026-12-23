@@ -231,6 +231,24 @@ public class StateJsonToTokenTests
         PietStateJsonWarningCode.InvalidValue)]
     [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[{"a":1,"a":2}]]}}""",
         PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"ab","wd":2,"ht":1,"x":{"dp":0,"dp":1}}""",
+        PietStateJsonWarningCode.UnknownKey)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[[1]],[[0]]]}}""",
+        PietStateJsonWarningCode.InvalidValue)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[1.5]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[3000000000]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[[]]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[[0,1]]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[null]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[["x"]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
+    [Arguments("""{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[true]]}}""",
+        PietStateJsonWarningCode.InvalidJson)]
     public async Task TrySetState_RejectedForms(
         string json, object code)
         => await AssertRejected(
@@ -252,6 +270,11 @@ public class StateJsonToTokenTests
     [Arguments("""{"v":1,"lg":2,"sr":"a?","wd":2,"ht":1,"x":{}}""")]
     [Arguments("""{"v":1,"lg":2,"sr":"a?","wd":2,"ht":1,"x":{"dp":2}}""")]
     [Arguments("""{"v":1,"lg":2,"sr":" ","wd":1,"ht":1,"x":{}}""")]
+    // White slide fails at the edge: trapped at once, even though
+    // the codel below could be reached by retrying.
+    [Arguments("""{"v":1,"lg":2,"sr":"a_b_","wd":2,"ht":2,"x":{}}""")]
+    [Arguments("""{"v":1,"lg":2,"sr":"a ","wd":2,"ht":1,"x":{}}""")]
+    [Arguments("""{"v":1,"lg":2,"sr":"1","sy":"ascii-piet++","wd":1,"ht":1,"x":{}}""")]
     public async Task TrySetState_CompletedState_Refused(string json)
         => await AssertRejected(
             json, PietStateJsonWarningCode.CompletedState);
@@ -409,5 +432,54 @@ public class StateJsonToTokenTests
         await Assert.That(escapeWarnings[0].Message)
             .DoesNotContain("\u001b");
         await Assert.That(escapeWarnings[0].Message).Contains("?[31m");
+
+        // C1 controls and bidi format characters are replaced too.
+        var (_, _, c1Warnings) = Set(
+            "{\"v\":1,\"\\u009b31m\\u202e\":1}");
+        await Assert.That(c1Warnings[0].Message)
+            .DoesNotContain("\u009b")
+            .And.DoesNotContain("\u202e");
+
+        // Truncation does not split a surrogate pair.
+        var surrogateKey = new string('k', 31) + "\U0001F600x";
+        var (_, _, surrogateWarnings) = Set(
+            "{\"v\":1,\"" + surrogateKey + "\":1}");
+        await Assert.That(surrogateWarnings[0].Message)
+            .DoesNotContain("\U0001F600");
+    }
+    [Test]
+    public async Task TrySetState_NonFirstReachNodeTable_Accepted()
+    {
+        // The node table need not be in first-reach order; the
+        // issued token reorders it, and the round-trip comparison
+        // is through the canonical form.
+        var (ok, token, warnings) = Set(
+            """{"v":1,"lg":2,"sr":"12","sy":"ascii-piet++","wd":2,"ht":1,"x":{"n":[[5],[[0]]],"c":1}}""");
+        await Assert.That(ok).IsTrue();
+        await Assert.That(warnings).IsEmpty();
+        var data = PietStateToken.Decode(token!);
+        await Assert.That(
+            data.Resume.Stack.Values[0].Stack!.Values[0].IntValue)
+            .IsEqualTo(5);
+    }
+
+    [Test]
+    public async Task TrySetState_IncompressibleStack_LimitExceeded()
+    {
+        // Within every structural limit, but the compressed token
+        // would be impractically large, so issuance is given up.
+        var json = new StringBuilder(
+            """{"v":1,"lg":2,"sr":"ab","wd":2,"ht":1,"x":{"s":[""");
+        var state = 123456789;
+        for (var i = 0; i < 200_000; i++)
+        {
+            state = state * 1103515245 + 12345;
+            if (i > 0)
+                json.Append(',');
+            json.Append(state);
+        }
+        json.Append("]}}");
+        await AssertRejected(
+            json.ToString(), PietStateJsonWarningCode.LimitExceeded);
     }
 }

@@ -263,6 +263,7 @@ completed state (the interpreter trapped, unable to move in any
 direction — resuming it would end immediately). The form is
 validated structurally before a token is issued — format version
 and language tag, unknown or duplicated keys, dimensions,
+cumulative step/input counts within the token bounds,
 position/`dp`/`cc` ranges, the stack form matching the language,
 and for Piet++ the node graph (reference range, cycles,
 unreachable nodes, nesting and parent depth within the token
