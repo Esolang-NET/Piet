@@ -77,6 +77,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            Directory.Build.targets
+            global.json
 
       - name: Add GitHub Packages NuGet source
         env:
@@ -298,6 +304,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            Directory.Build.targets
+            global.json
 
       - name: Add GitHub Packages NuGet source
         env:
