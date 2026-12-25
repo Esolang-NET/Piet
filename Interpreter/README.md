@@ -10,8 +10,8 @@ This package provides a .NET global tool entry point for running Piet image file
 dotnet tool install --global dotnet-piet
 ```
 
-This installs the latest stable release (4.2.0); no
-`--prerelease` flag is needed. This document describes 4.2.0;
+This installs the latest stable release (4.3.0); no
+`--prerelease` flag is needed. This document describes 4.3.0;
 the `step` subcommand, state-token resume, and `--output-image`
 conversion are new in 4.0.0 and are not available in 3.2.2 or
 earlier.

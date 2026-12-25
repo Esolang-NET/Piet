@@ -2,7 +2,7 @@
 
 [![.NET](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esolang-NET/Piet/actions/workflows/dotnet.yml)
 
-> This document describes 4.2.0. The `step` debugging command,
+> This document describes 4.3.0. The `step` debugging command,
 > state tokens, the MCP `piet_step`/`piet_parse` tools, and the
 > `PietContext` step/state APIs are new in 4.0.0 and are not
 > available in 3.2.2 or earlier.
@@ -102,7 +102,7 @@ dotnet tool install -g dotnet-piet
 dotnet tool install -g dotnet-piet-mcp
 ```
 
-These commands install the latest stable release (4.2.0); no
+These commands install the latest stable release (4.3.0); no
 `--prerelease` flag is needed. GitHub Releases also carry
 standalone Native AOT executable zips and, for `dotnet-piet-mcp`,
 MCP Bundles (`.mcpb`, one per RID: win-x64, linux-x64, osx-x64,

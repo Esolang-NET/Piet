@@ -10,8 +10,8 @@ This package loads Piet source images and normalizes them into an in-memory prog
 dotnet add package Esolang.Piet.Parser
 ```
 
-This installs the latest stable release (4.2.0); no
-`--prerelease` flag is needed. This document describes 4.2.0;
+This installs the latest stable release (4.3.0); no
+`--prerelease` flag is needed. This document describes 4.3.0;
 `PietColorTable`, `PietImageEncoder`, and
 `PietParser.TryGetImageDimensions` are new in 4.0.0 and are not
 available in 3.2.2 or earlier.
